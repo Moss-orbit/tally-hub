@@ -208,6 +208,8 @@ test("cc_plan: rate-limit tier wins, else organization type, else omitted", () =
   assert.equal(plan({ organizationType: "claude_max", userRateLimitTier: "default_claude_max_5x" }), "Opus | Max 5x");
   assert.equal(plan({ organizationType: "claude_team", userRateLimitTier: "default_claude_max_5x" }), "Opus | Team Premium");
   assert.equal(plan({ organizationType: "constructor" }), "Opus");
+  assert.equal(plan({ organizationType: "claude_pro", userRateLimitTier: "default_claude_max_5x" }), "Opus | Pro");
+  assert.equal(plan({ userRateLimitTier: "default_claude_max_5x" }), "Opus");
   assert.equal(plan({ organizationType: "claude_team", userRateLimitTier: "default_raven" }), "Opus | Team");
   assert.equal(plan({ organizationType: "claude_pro" }), "Opus | Pro");
   assert.equal(plan({ organizationType: "claude_max" }), "Opus | Max");
@@ -303,4 +305,25 @@ test("agy_bucket: claude, gpt or oss anywhere in the name, each on its own", () 
 test("cc_full: any product other than antigravity is Claude Code; agy never shows a cost", () => {
   assert.equal(plain(render({ product: "claude-code", cost: { total_cost_usd: 1 } }, noGit)), "$1.00");
   assert.equal(plain(render({ product: "antigravity", cost: { total_cost_usd: 1 } }, noGit)), "");
+});
+
+test("cc_speed: either error marker alone is enough to skip the entry", () => {
+  const timing = (tail: string) => plain(render({}, { ...noGit, transcriptTail: tail }));
+  const notice = (extra: object) => [
+    transcript,
+    entry({ type: "user", timestamp: tsAt(20), message: { content: "again" } }),
+    entry({ type: "assistant", timestamp: tsAt(21), ...extra, message: { id: "e1", model: "x", usage: { output_tokens: 0 }, ...(extra as any).message } }),
+  ].join("\n");
+  assert.equal(timing(notice({ isApiErrorMessage: true })), "86 tok/s");
+  assert.equal(timing(notice({ message: { id: "e2", model: "<synthetic>", usage: { output_tokens: 0 } } })), "86 tok/s");
+});
+
+test("cc_speed: a first block stamped before the request shows nothing, even over a long span", () => {
+  const timing = (tail: string) => plain(render({}, { ...noGit, transcriptTail: tail }));
+  const skewed = [
+    entry({ type: "user", timestamp: tsAt(5), message: { content: "hi" } }),
+    entry({ type: "assistant", timestamp: tsAt(1), message: { id: "m", usage: { output_tokens: 100 } } }),
+    entry({ type: "assistant", timestamp: tsAt(9), message: { id: "m", usage: { output_tokens: 100 } } }),
+  ].join("\n");
+  assert.equal(timing(skewed), "");
 });

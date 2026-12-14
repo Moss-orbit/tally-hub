@@ -33,6 +33,7 @@ test("no_git: a directory outside git renders without a branch", () => {
   const r = run(payload(dir));
   assert.equal(r.status, 0);
   assert.equal(plain(r.stdout).trim(), `Opus 4.5 │ ${basename(dir)}`);
+  assert.equal(r.stderr, ""); // side_files: missing optional files are silent
 });
 
 test("git: branch comes from the workspace dir, untracked files mark it dirty", () => {
@@ -253,4 +254,24 @@ test("side_files: unreadable or corrupt optional files drop their segment and sa
   assert.equal(agy.status, 0);
   assert.equal(plain(agy.stdout).trim(), "Pro");
   assert.match(agy.stderr, /conversation database.*EACCES/);
+});
+
+test("side_files: an unreadable hook state drops the state and says why", () => {
+  const env = sandbox();
+  mkdirSync(join(env.HOME!, ".cache", "tally-hub", "state", "s1"), { recursive: true });
+  const r = run(JSON.stringify({ model: { display_name: "Opus 4.5" }, session_id: "s1" }), env);
+  assert.equal(r.status, 0);
+  assert.equal(plain(r.stdout).trim(), "Opus 4.5");
+  assert.match(r.stderr, /hook state.*EISDIR/);
+});
+
+test("git_safety: git output over the 32 MiB cap stops the HUD with the error", () => {
+  const big = join(tmp(), "status.txt");
+  writeFileSync(big, "# branch.head big\n" + "x".repeat(40_000_000) + "\n");
+  const env = fakeGit(`exec cat '${big}'`);
+  warm(env);
+  const r = run(payload(tmp()), env);
+  assert.equal(r.status, 1);
+  assert.equal(r.stdout, "");
+  assert.match(r.stderr, /ENOBUFS/);
 });
