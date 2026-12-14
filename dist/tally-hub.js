@@ -243,14 +243,15 @@ import { createRequire } from "node:module";
 import { existsSync, statSync as statSync2 } from "node:fs";
 import { pathToFileURL } from "node:url";
 function readAgyUsage(dbPath, beforeClose = () => {
-}) {
+}, load = createRequire(import.meta.url)) {
   const before = stamp(dbPath);
   const wal = existsSync(`${dbPath}-wal`), shm = existsSync(`${dbPath}-shm`);
   if (wal && !shm) throw new Error(`${dbPath}-wal without -shm`);
   const live = wal && shm;
   const url = pathToFileURL(dbPath);
   if (!live) url.searchParams.set("immutable", "1");
-  const db = new (loadSqlite()).DatabaseSync(url, { readOnly: true });
+  const { DatabaseSync } = withoutSqliteWarning(() => load("node:sqlite"));
+  const db = new DatabaseSync(url, { readOnly: true });
   try {
     for (const row of db.prepare("SELECT idx, data FROM gen_metadata ORDER BY idx DESC").iterate()) {
       const usage = decodeRow(row.data, row.idx);
@@ -267,7 +268,6 @@ var stamp = (path) => {
   const st = statSync2(path);
   return `${st.size}:${st.mtimeMs}`;
 };
-var loadSqlite = (load = createRequire(import.meta.url)) => withoutSqliteWarning(() => load("node:sqlite"));
 function withoutSqliteWarning(load) {
   const emit = process.emitWarning;
   process.emitWarning = ((warning, ...rest) => {

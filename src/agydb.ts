@@ -11,7 +11,11 @@ export type AgyUsage = { input: number; output: number; cacheRead: number; genSe
  * A missing database throws ENOENT (callers' `optional()` treats that as absent); no row with output is
  * undefined; a database that cannot be opened or decoded throws (spec agy_side_file).
  */
-export function readAgyUsage(dbPath: string, beforeClose = () => {}, _load?: (id: string) => any): AgyUsage | undefined {
+export function readAgyUsage(
+  dbPath: string,
+  beforeClose = () => {}, // test seam: lets a test change the file during a read
+  load: (id: string) => any = createRequire(import.meta.url), // test seam: stands in for require
+): AgyUsage | undefined {
   // Taken for every read: a missing file throws ENOENT here, before SQLite could report it another way;
   // only an immutable read compares it afterwards.
   const before = stamp(dbPath);
@@ -24,7 +28,9 @@ export function readAgyUsage(dbPath: string, beforeClose = () => {}, _load?: (id
   const live = wal && shm;
   const url = pathToFileURL(dbPath);
   if (!live) url.searchParams.set("immutable", "1");
-  const db = new (loadSqlite().DatabaseSync)(url, { readOnly: true });
+  // node:sqlite is loaded here, on first use, so a Node without it loses only this segment
+  const { DatabaseSync } = withoutSqliteWarning(() => load("node:sqlite"));
+  const db = new DatabaseSync(url, { readOnly: true });
   try {
     for (const row of db.prepare("SELECT idx, data FROM gen_metadata ORDER BY idx DESC").iterate()) {
       const usage = decodeRow(row.data, row.idx);
@@ -32,7 +38,7 @@ export function readAgyUsage(dbPath: string, beforeClose = () => {}, _load?: (id
     }
     return undefined;
   } finally {
-    beforeClose(); // test seam: lets a test change the file during a read
+    beforeClose();
     db.close();
     // An immutable read assumes nothing writes the file; if agy did meanwhile, the rows may be torn.
     if (!live && stamp(dbPath) !== before) throw new Error("gen_metadata changed while it was read");
@@ -43,11 +49,6 @@ const stamp = (path: string) => {
   const st = statSync(path);
   return `${st.size}:${st.mtimeMs}`;
 };
-
-/** node:sqlite, loaded on first use so a Node without it loses only this segment. */
-// test seam: `load` stands in for require, so a test can check the real load is filtered
-export const loadSqlite = (load: (id: string) => any = createRequire(import.meta.url)) =>
-  withoutSqliteWarning(() => load("node:sqlite"));
 
 /** Runs `load` with Node 22's "SQLite is an experimental feature" warning dropped; any other warning prints. */
 export function withoutSqliteWarning<T>(load: () => T): T {
