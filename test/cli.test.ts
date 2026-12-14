@@ -429,3 +429,13 @@ test("agy_side_file: nanos of exactly one second are undecodable", () => {
   assert.equal(lastLine(r.stdout), "Tokens 130k  in 125k  out 5k");
   assert.match(r.stderr, /agy conversation database.*gen_metadata row 0/);
 });
+
+test("agy_side_file: a lone -shm still means a closed conversation, read without creating a -wal", () => {
+  const env = sandbox();
+  const db = agyDb(env.HOME!, "s1", [genRow(2842, 205, 187_891, 0.69)]);
+  writeFileSync(`${db}-shm`, "");
+  const r = agyRun(env, "s1");
+  assert.equal(r.stderr, "");
+  assert.equal(lastLine(r.stdout), "Tokens 191k  in 191k (98% cached)  out 205 • 297 tok/s");
+  assert.equal(existsSync(`${db}-wal`), false);
+});
