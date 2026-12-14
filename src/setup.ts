@@ -1,6 +1,6 @@
 import { accessSync, chmodSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, posix, win32 } from "node:path";
+import { dirname, join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 
@@ -57,6 +57,14 @@ const ours = (command: unknown) => typeof command === "string" && command.includ
 
 const stamp = () => new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").replace(".", "-").slice(0, 19);
 
+function writable(file: string, fail: Fail): void {
+  try {
+    accessSync(realpathSync(file), constants.W_OK);
+  } catch {
+    fail(`${file} is read-only; nothing was written`);
+  }
+}
+
 /** Backs up, then writes through a symlink to its target, keeping the file's mode; a read-only file is refused. */
 function save(file: string, existed: boolean, next: string, fail: Fail): void {
   if (!existed) {
@@ -64,12 +72,8 @@ function save(file: string, existed: boolean, next: string, fail: Fail): void {
     writeFileSync(file, next);
     return;
   }
+  writable(file, fail);
   const target = realpathSync(file);
-  try {
-    accessSync(target, constants.W_OK);
-  } catch {
-    fail(`${file} is read-only; nothing was written`);
-  }
   const backup = `${file}.bak-tally-hub-${stamp()}`;
   copyFileSync(target, backup, constants.COPYFILE_EXCL); // never replace an earlier backup
   console.log(`backup: ${backup}`);
@@ -87,7 +91,10 @@ function configDir(variable: "CLAUDE_CONFIG_DIR" | "CODEX_HOME", fallback: strin
 }
 
 /** spec setup_claude / setup_agy / setup_remove / setup_errors: the statusLine in a JSON settings file. */
-function setupJson(host: "claude" | "agy", file: string, remove: boolean, fail: Fail): void {
+type Plan = { file: string; existed: boolean; next?: string; notes: string[] };
+
+/** Checks one settings file and works out its new text; writes nothing, so several files can be checked first. */
+function planJson(host: "claude" | "agy", file: string, remove: boolean, fail: Fail): Plan {
   const existed = existsSync(file);
   let settings: Record<string, any> = {};
   if (existed) {
@@ -102,20 +109,35 @@ function setupJson(host: "claude" | "agy", file: string, remove: boolean, fail: 
   }
   const current = settings.statusLine;
   const previous = current?.command;
+  const none = (note: string): Plan => ({ file, existed, notes: [`${file}: ${note}`] });
   if (remove) {
-    if (previous === undefined) return void console.log(`${file}: no statusLine to remove`);
-    if (!ours(previous)) return void console.log(`${file}: the statusLine is not tally-hub's, left as is: ${previous}`);
+    if (previous === undefined) return none("no statusLine to remove");
+    if (!ours(previous)) return none(`the statusLine is not tally-hub's, left as is: ${previous}`);
     delete settings.statusLine;
   } else {
     const command = statusLineCommand(host);
-    if (current?.type === "command" && previous === command) return void console.log(`${file}: already set, nothing changed`);
+    if (current?.type === "command" && previous === command) return none("already set, nothing changed");
     // other statusLine keys (padding, refreshInterval) stay
     const kept = typeof current === "object" && current !== null && !Array.isArray(current) ? current : {};
     settings.statusLine = { ...kept, type: "command", command };
   }
-  save(file, existed, JSON.stringify(settings, null, 2) + "\n", fail);
-  console.log(`previous statusLine: ${previous ?? "none"}`);
-  console.log(remove ? `${file}: statusLine removed` : `${file}: statusLine set to ${settings.statusLine.command}`);
+  if (existed) writable(file, fail);
+  return {
+    file,
+    existed,
+    next: JSON.stringify(settings, null, 2) + "\n",
+    notes: [
+      `previous statusLine: ${previous ?? "none"}`,
+      remove ? `${file}: statusLine removed` : `${file}: statusLine set to ${settings.statusLine.command}`,
+    ],
+  };
+}
+
+function applyPlans(plans: Plan[], fail: Fail): void {
+  for (const plan of plans) {
+    if (plan.next !== undefined) save(plan.file, plan.existed, plan.next, fail);
+    for (const note of plan.notes) console.log(note);
+  }
 }
 
 /** Integers as BigInt, so a 64-bit integer Codex accepts is read exactly rather than refused. */
@@ -203,16 +225,22 @@ export function runSetup(args: string[], fail: Fail): void {
   if (unknown !== undefined) fail(`setup ${host}: unknown argument ${JSON.stringify(unknown)} (only --remove)`);
   const remove = flags.includes("--remove");
   if (host === "codex") return setupCodex(remove, fail);
-  if (host === "agy") return setupJson(host, join(homedir(), ".gemini", "antigravity-cli", "settings.json"), remove, fail);
+  if (host === "agy") return applyPlans([planJson(host, join(homedir(), ".gemini", "antigravity-cli", "settings.json"), remove, fail)], fail);
   if (!remove && !nodeOnPath(process.env.PATH ?? "", process.platform, (p) => existsSync(p))) {
     // spec setup_claude: the plugin's hooks start `node` from Claude Code's PATH
     console.log("warning: no node on PATH; the plugin's hooks need node on the PATH Claude Code starts with");
   }
   // spec setup_claude: with CLAUDE_CONFIG_DIR elsewhere (an Orca profile), ~/.claude/settings.json is written too:
-  // Orca rebuilds its profiles from it, and installs its own status line there when it has none
+  // Orca rebuilds its profiles from it, and installs its own status line there the first time it has none
   const home = join(homedir(), ".claude");
   const dirs = [configDir("CLAUDE_CONFIG_DIR", home, fail), home];
-  const real = (d: string) => (existsSync(d) ? realpathSync(d) : d);
-  for (const dir of dirs.filter((d, i) => i === 0 || real(d) !== real(dirs[0]))) setupJson(host, join(dir, "settings.json"), remove, fail);
+  // one folder spelt two ways (a link, a trailing slash, letter case on Windows) is one file
+  const key = (d: string) => {
+    const r = existsSync(d) ? realpathSync(d) : resolve(d);
+    return process.platform === "win32" ? r.toLowerCase() : r;
+  };
+  const files = dirs.filter((d, i) => i === 0 || key(d) !== key(dirs[0])).map((d) => join(d, "settings.json"));
+  // every file is checked before any is written, so a failure leaves none half-changed
+  applyPlans(files.map((f) => planJson(host, f, remove, fail)), fail);
 }
 

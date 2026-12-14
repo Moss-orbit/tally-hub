@@ -87,7 +87,7 @@ Tokens 206k  in 205k (99% cached)  out 1.4k • 86 tok/s
 
 插件自带状态段需要的 hooks；`/tally-hub:setup` 把 status line 指向它。setup 把 `statusLine` 写进
 `$CLAUDE_CONFIG_DIR/settings.json`（没设时写 `~/.claude/settings.json`；`CLAUDE_CONFIG_DIR` 指向别处时，比如 Orca 的
-profile，两份都写：Orca 会用 `~/.claude/settings.json` 重新生成各个 profile，并在那里没有 statusLine 时装上它自己的），用运行它的那个 `node` 的绝对路径，
+profile，两份都写：Orca 会用 `~/.claude/settings.json` 重新生成各个 profile，并在第一次发现那里没有 statusLine 时装上它自己的），用运行它的那个 `node` 的绝对路径，
 写之前先备份成 `settings.json.bak-tally-hub-<时间>`，并打印被替换的 status line。写入的命令每次重绘都运行
 已安装的最新版本，所以插件升级后不用重新 setup。重复运行不会改动任何东西。
 
@@ -98,6 +98,8 @@ Stop hook（比如 `/goal`）在继续时不触发任何事件，所以状态会
 `$XDG_CACHE_HOME/tally-hub/state/`（默认 `~/.cache/tally-hub/state/`）下每个会话写一个小文件。
 
 卸载：先 `/tally-hub:setup --remove`（只有 status line 是 tally-hub 的才会删），再 `/plugin uninstall tally-hub@tally-hub`。
+remove 不会恢复 setup 当初替换掉的 status line（在 Orca 里就是 Orca 自己的那个，Orca 不会再装一次）：setup 当时打印过它，
+也留了备份，可以从备份恢复。
 
 ### agy
 

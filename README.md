@@ -96,7 +96,7 @@ Inside Claude Code:
 The plugin brings the hooks behind the State segment; `/tally-hub:setup` points the status line at it.
 Setup writes `statusLine` into `$CLAUDE_CONFIG_DIR/settings.json` (else `~/.claude/settings.json`; with
 `CLAUDE_CONFIG_DIR` pointing elsewhere, such as an Orca profile, into both: Orca rebuilds its profiles from
-`~/.claude/settings.json` and puts its own status line there when it finds none) with the
+`~/.claude/settings.json` and puts its own status line there the first time it finds none) with the
 absolute path of the `node` that ran it, backs the file up as `settings.json.bak-tally-hub-<time>` first, and
 prints the status line it replaced. The command it writes runs the newest installed version at every redraw,
 so a plugin update needs no new setup. Running it again changes nothing.
@@ -110,7 +110,8 @@ A Stop hook that keeps Claude going (such as `/goal`) fires no event when the wo
 `$XDG_CACHE_HOME/tally-hub/state/` (default `~/.cache/tally-hub/state/`).
 
 Uninstall: `/tally-hub:setup --remove` (it removes the status line only if it is tally-hub's), then
-`/plugin uninstall tally-hub@tally-hub`.
+`/plugin uninstall tally-hub@tally-hub`. Remove does not bring back the status line setup replaced (in Orca, Orca's
+own; Orca does not install it again): setup printed it and kept a backup to restore from.
 
 ### agy
 

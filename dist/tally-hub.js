@@ -338,7 +338,7 @@ function decodeRow(data, idx) {
 // src/setup.ts
 import { accessSync, chmodSync, constants, copyFileSync, existsSync as existsSync2, mkdirSync, readFileSync, realpathSync, renameSync, statSync as statSync3, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, posix, win32 as win322 } from "node:path";
+import { dirname, join, posix, resolve, win32 as win322 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // node_modules/smol-toml/dist/error.js
@@ -1129,18 +1129,21 @@ function nodeOnPath(pathEnv, platform, isFile2) {
 }
 var ours = (command) => typeof command === "string" && command.includes("tally-hub.js");
 var stamp2 = () => (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").replace("T", "-").replace(".", "-").slice(0, 19);
+function writable(file, fail2) {
+  try {
+    accessSync(realpathSync(file), constants.W_OK);
+  } catch {
+    fail2(`${file} is read-only; nothing was written`);
+  }
+}
 function save(file, existed, next, fail2) {
   if (!existed) {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, next);
     return;
   }
+  writable(file, fail2);
   const target = realpathSync(file);
-  try {
-    accessSync(target, constants.W_OK);
-  } catch {
-    fail2(`${file} is read-only; nothing was written`);
-  }
   const backup = `${file}.bak-tally-hub-${stamp2()}`;
   copyFileSync(target, backup, constants.COPYFILE_EXCL);
   console.log(`backup: ${backup}`);
@@ -1155,7 +1158,7 @@ function configDir(variable, fallback, fail2) {
   if (value === "") fail2(`${variable} is set but empty; set it to a folder or unset it`);
   return value ?? fallback;
 }
-function setupJson(host, file, remove, fail2) {
+function planJson(host, file, remove, fail2) {
   const existed = existsSync2(file);
   let settings = {};
   if (existed) {
@@ -1170,19 +1173,33 @@ function setupJson(host, file, remove, fail2) {
   }
   const current = settings.statusLine;
   const previous = current?.command;
+  const none = (note) => ({ file, existed, notes: [`${file}: ${note}`] });
   if (remove) {
-    if (previous === void 0) return void console.log(`${file}: no statusLine to remove`);
-    if (!ours(previous)) return void console.log(`${file}: the statusLine is not tally-hub's, left as is: ${previous}`);
+    if (previous === void 0) return none("no statusLine to remove");
+    if (!ours(previous)) return none(`the statusLine is not tally-hub's, left as is: ${previous}`);
     delete settings.statusLine;
   } else {
     const command = statusLineCommand(host);
-    if (current?.type === "command" && previous === command) return void console.log(`${file}: already set, nothing changed`);
+    if (current?.type === "command" && previous === command) return none("already set, nothing changed");
     const kept = typeof current === "object" && current !== null && !Array.isArray(current) ? current : {};
     settings.statusLine = { ...kept, type: "command", command };
   }
-  save(file, existed, JSON.stringify(settings, null, 2) + "\n", fail2);
-  console.log(`previous statusLine: ${previous ?? "none"}`);
-  console.log(remove ? `${file}: statusLine removed` : `${file}: statusLine set to ${settings.statusLine.command}`);
+  if (existed) writable(file, fail2);
+  return {
+    file,
+    existed,
+    next: JSON.stringify(settings, null, 2) + "\n",
+    notes: [
+      `previous statusLine: ${previous ?? "none"}`,
+      remove ? `${file}: statusLine removed` : `${file}: statusLine set to ${settings.statusLine.command}`
+    ]
+  };
+}
+function applyPlans(plans, fail2) {
+  for (const plan of plans) {
+    if (plan.next !== void 0) save(plan.file, plan.existed, plan.next, fail2);
+    for (const note of plan.notes) console.log(note);
+  }
 }
 var toml = (text) => parse(text, { integersAsBigInt: true });
 var canon = (v) => JSON.stringify(
@@ -1251,14 +1268,18 @@ function runSetup(args2, fail2) {
   if (unknown !== void 0) fail2(`setup ${host}: unknown argument ${JSON.stringify(unknown)} (only --remove)`);
   const remove = flags.includes("--remove");
   if (host === "codex") return setupCodex(remove, fail2);
-  if (host === "agy") return setupJson(host, join(homedir(), ".gemini", "antigravity-cli", "settings.json"), remove, fail2);
+  if (host === "agy") return applyPlans([planJson(host, join(homedir(), ".gemini", "antigravity-cli", "settings.json"), remove, fail2)], fail2);
   if (!remove && !nodeOnPath(process.env.PATH ?? "", process.platform, (p) => existsSync2(p))) {
     console.log("warning: no node on PATH; the plugin's hooks need node on the PATH Claude Code starts with");
   }
   const home = join(homedir(), ".claude");
   const dirs = [configDir("CLAUDE_CONFIG_DIR", home, fail2), home];
-  const real = (d) => existsSync2(d) ? realpathSync(d) : d;
-  for (const dir of dirs.filter((d, i) => i === 0 || real(d) !== real(dirs[0]))) setupJson(host, join(dir, "settings.json"), remove, fail2);
+  const key = (d) => {
+    const r = existsSync2(d) ? realpathSync(d) : resolve(d);
+    return process.platform === "win32" ? r.toLowerCase() : r;
+  };
+  const files = dirs.filter((d, i) => i === 0 || key(d) !== key(dirs[0])).map((d) => join(d, "settings.json"));
+  applyPlans(files.map((f) => planJson(host, f, remove, fail2)), fail2);
 }
 
 // src/hookstate.ts
