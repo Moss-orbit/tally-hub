@@ -5,7 +5,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { HOOK_STATE } from "../src/hookstate.ts";
-import { nodeOnPath, statusLineCommandFor } from "../src/setup.ts";
+import { nodeOnPath, settingsKey, statusLineCommandFor } from "../src/setup.ts";
 
 const BIN = join(import.meta.dirname, "..", "dist", "tally-hub.js");
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "tally-hub-setup-")));
@@ -498,4 +498,40 @@ test("setup_claude: CLAUDE_CONFIG_DIR spelling ~/.claude with a trailing slash, 
   const r = setup({ ...env, CLAUDE_CONFIG_DIR: join(env.HOME!, ".claude") + "/" }, ["claude"]);
   assert.equal(r.status, 0, r.stderr);
   assert.equal((r.stdout.match(/settings\.json: /g) ?? []).length, 1);
+});
+
+test("setup_claude: a read-only base file, or a base folder no backup can go into, leaves the profile untouched", () => {
+  for (const lock of ["file", "folder"] as const) {
+    const env: NodeJS.ProcessEnv = { ...sandbox(), CLAUDE_CONFIG_DIR: tmp() };
+    const profile = join(env.CLAUDE_CONFIG_DIR!, "settings.json");
+    writeFileSync(profile, '{"theme":"dark"}');
+    const baseDir = join(env.HOME!, ".claude");
+    mkdirSync(baseDir, { recursive: true });
+    writeFileSync(join(baseDir, "settings.json"), "{}");
+    chmodSync(lock === "file" ? join(baseDir, "settings.json") : baseDir, 0o555);
+    const r = setup(env, ["claude"]);
+    chmodSync(baseDir, 0o755);
+    chmodSync(join(baseDir, "settings.json"), 0o644);
+    assert.equal(r.status, 1, lock);
+    assert.match(r.stderr, /^tally-hub: .*\.claude.* (is read-only|cannot be written)/, lock);
+    assert.equal(readFileSync(profile, "utf8"), '{"theme":"dark"}', lock);
+    assert.equal(backups(env.CLAUDE_CONFIG_DIR!).length, 0, lock);
+  }
+});
+
+test("setup_claude: a profile settings.json that links to ~/.claude/settings.json is written once", () => {
+  const env: NodeJS.ProcessEnv = { ...sandbox(), CLAUDE_CONFIG_DIR: tmp() };
+  const base = join(env.HOME!, ".claude", "settings.json");
+  mkdirSync(dirname(base), { recursive: true });
+  writeFileSync(base, "{}");
+  symlinkSync(base, join(env.CLAUDE_CONFIG_DIR!, "settings.json"));
+  const r = setup(env, ["claude"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal((r.stdout.match(/settings\.json: /g) ?? []).length, 1);
+  assert.equal((r.stdout.match(/^backup: /gm) ?? []).length, 1);
+});
+
+test("setup_windows: settings files are one file regardless of letter case on Windows only", () => {
+  assert.equal(settingsKey("C:\\Users\\Me\\.claude\\settings.json", "win32"), settingsKey("c:\\users\\me\\.claude\\settings.json", "win32"));
+  assert.notEqual(settingsKey("/home/Me/.claude/settings.json", "linux"), settingsKey("/home/me/.claude/settings.json", "linux"));
 });

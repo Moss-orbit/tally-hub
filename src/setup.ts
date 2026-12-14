@@ -244,3 +244,8 @@ export function runSetup(args: string[], fail: Fail): void {
   applyPlans(files.map((f) => planJson(host, f, remove, fail)), fail);
 }
 
+
+// stub: replaced in the next commit
+export function settingsKey(file: string, _platform: string): string {
+  return file;
+}
