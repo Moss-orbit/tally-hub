@@ -1194,7 +1194,7 @@ function setupCodex(remove, fail2) {
   }
   const currentList = before.tui?.status_line;
   const mine = Array.isArray(currentList) && currentList.join("\n") === CODEX_ITEMS.join("\n");
-  const shown = currentList === void 0 ? "none" : JSON.stringify(currentList);
+  const shown = currentList === void 0 ? "none" : canon(currentList);
   if (remove && currentList === void 0) return void console.log(`${file}: no [tui] status_line to remove`);
   if (remove && !mine) return void console.log(`${file}: the [tui] status_line is not tally-hub's, left as is: ${shown}`);
   if (!remove && mine) return void console.log(`${file}: already set, nothing changed`);

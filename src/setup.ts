@@ -142,7 +142,7 @@ function setupCodex(remove: boolean, fail: Fail): void {
   }
   const currentList: unknown = before.tui?.status_line;
   const mine = Array.isArray(currentList) && currentList.join("\n") === CODEX_ITEMS.join("\n");
-  const shown = currentList === undefined ? "none" : JSON.stringify(currentList);
+  const shown = currentList === undefined ? "none" : canon(currentList); // canon: integers are BigInt
   if (remove && currentList === undefined) return void console.log(`${file}: no [tui] status_line to remove`);
   if (remove && !mine) return void console.log(`${file}: the [tui] status_line is not tally-hub's, left as is: ${shown}`);
   if (!remove && mine) return void console.log(`${file}: already set, nothing changed`);
