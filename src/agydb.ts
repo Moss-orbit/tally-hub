@@ -1,31 +1,54 @@
 import { createRequire } from "node:module";
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 
 /** The newest agy request that produced output, from the conversation's `gen_metadata` table. */
 export type AgyUsage = { input: number; output: number; cacheRead: number; genSec?: number };
 
-// ponytail: the newest few rows only; a turn ending in more zero-output rows than this shows payload totals
-const NEWEST_ROWS = 8;
-
 /**
  * spec agy_tokens / agy_speed. Rows are undocumented protobuf; field numbers as agy-hud decodes them:
  * 1 { 4 { 2 input, 3 output, 5 cache read }, 12 generation Duration { 1 seconds, 2 nanos } }.
- * A missing database is undefined; one that cannot be opened or decoded throws (spec agy_side_file).
+ * A missing database throws ENOENT (callers' `optional()` treats that as absent); no row with output is
+ * undefined; a database that cannot be opened or decoded throws (spec agy_side_file).
  */
 export function readAgyUsage(dbPath: string): AgyUsage | undefined {
-  statSync(dbPath); // a missing file throws ENOENT, which callers treat as "no database"
-  // node:sqlite is loaded here, not imported, so a Node without it loses only this segment
-  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
-  const db = new DatabaseSync(dbPath, { readOnly: true });
+  const before = stamp(dbPath); // a missing file throws ENOENT here, before SQLite could report it otherwise
+  // agy keeps its databases in WAL mode. While agy has one open, -wal and -shm exist and hold the newest
+  // rows, so read through them. Otherwise a plain read-only open would create both files and leave them
+  // behind; immutable=1 reads the database file alone and writes nothing.
+  const live = existsSync(`${dbPath}-wal`) && existsSync(`${dbPath}-shm`);
+  const url = pathToFileURL(dbPath);
+  if (!live) url.searchParams.set("immutable", "1");
+  const db = new (loadSqlite().DatabaseSync)(url, { readOnly: true });
   try {
-    const rows = db.prepare(`SELECT idx, data FROM gen_metadata ORDER BY idx DESC LIMIT ${NEWEST_ROWS}`).all();
-    for (const row of rows) {
+    for (const row of db.prepare("SELECT idx, data FROM gen_metadata ORDER BY idx DESC").iterate()) {
       const usage = decodeRow(row.data, row.idx);
       if (usage.output > 0) return usage;
     }
     return undefined;
   } finally {
     db.close();
+    // An immutable read assumes nothing writes the file; if agy did meanwhile, the rows may be torn.
+    if (!live && stamp(dbPath) !== before) throw new Error("gen_metadata changed while it was read");
+  }
+}
+
+const stamp = (path: string) => {
+  const st = statSync(path);
+  return `${st.size}:${st.mtimeMs}`;
+};
+
+/** node:sqlite, loaded on first use so a Node without it loses only this segment. */
+function loadSqlite() {
+  // Node 22 prints "SQLite is an experimental feature" on every load; only that warning is dropped.
+  const emit = process.emitWarning;
+  process.emitWarning = ((warning: string | Error, ...rest: unknown[]) => {
+    if (!String(warning).includes("SQLite is an experimental feature")) (emit as Function).call(process, warning, ...rest);
+  }) as typeof process.emitWarning;
+  try {
+    return createRequire(import.meta.url)("node:sqlite");
+  } finally {
+    process.emitWarning = emit;
   }
 }
 
@@ -38,10 +61,13 @@ function fields(b: Uint8Array, idx: unknown): Field[] {
   const varint = () => {
     let n = 0;
     for (let scale = 1; ; scale *= 128) {
-      if (i >= b.length || scale > 2 ** 49) throw bad();
+      if (i >= b.length || scale > 2 ** 63) throw bad();
       const x = b[i++];
       n += (x & 127) * scale;
-      if (!(x & 128)) return n;
+      if (!(x & 128)) {
+        if (n > Number.MAX_SAFE_INTEGER) throw bad(); // past 2^53 the value is no longer exact
+        return n;
+      }
     }
   };
   while (i < b.length) {
@@ -70,6 +96,7 @@ function decodeRow(data: unknown, idx: unknown): AgyUsage {
   const n = (list: Field[], f: number) => list.find((x) => x.f === f)?.varint ?? 0; // proto3 leaves zeros out
   const gen = inner.find((x) => x.f === 12)?.bytes;
   const g = msg(gen);
+  if (n(g, 2) >= 1e9) throw new Error(`unreadable gen_metadata row ${idx}`); // a Duration's nanos stay under a second
   return {
     input: n(usage, 2),
     output: n(usage, 3),

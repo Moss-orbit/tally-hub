@@ -240,21 +240,38 @@ function render(payload, env) {
 
 // src/agydb.ts
 import { createRequire } from "node:module";
-import { statSync as statSync2 } from "node:fs";
-var NEWEST_ROWS = 8;
+import { existsSync, statSync as statSync2 } from "node:fs";
+import { pathToFileURL } from "node:url";
 function readAgyUsage(dbPath) {
-  statSync2(dbPath);
-  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
-  const db = new DatabaseSync(dbPath, { readOnly: true });
+  const before = stamp(dbPath);
+  const live = existsSync(`${dbPath}-wal`) && existsSync(`${dbPath}-shm`);
+  const url = pathToFileURL(dbPath);
+  if (!live) url.searchParams.set("immutable", "1");
+  const db = new (loadSqlite()).DatabaseSync(url, { readOnly: true });
   try {
-    const rows = db.prepare(`SELECT idx, data FROM gen_metadata ORDER BY idx DESC LIMIT ${NEWEST_ROWS}`).all();
-    for (const row of rows) {
+    for (const row of db.prepare("SELECT idx, data FROM gen_metadata ORDER BY idx DESC").iterate()) {
       const usage = decodeRow(row.data, row.idx);
       if (usage.output > 0) return usage;
     }
     return void 0;
   } finally {
     db.close();
+    if (!live && stamp(dbPath) !== before) throw new Error("gen_metadata changed while it was read");
+  }
+}
+var stamp = (path) => {
+  const st = statSync2(path);
+  return `${st.size}:${st.mtimeMs}`;
+};
+function loadSqlite() {
+  const emit = process.emitWarning;
+  process.emitWarning = ((warning, ...rest) => {
+    if (!String(warning).includes("SQLite is an experimental feature")) emit.call(process, warning, ...rest);
+  });
+  try {
+    return createRequire(import.meta.url)("node:sqlite");
+  } finally {
+    process.emitWarning = emit;
   }
 }
 function fields(b, idx) {
@@ -264,10 +281,13 @@ function fields(b, idx) {
   const varint = () => {
     let n = 0;
     for (let scale = 1; ; scale *= 128) {
-      if (i >= b.length || scale > 2 ** 49) throw bad();
+      if (i >= b.length || scale > 2 ** 63) throw bad();
       const x = b[i++];
       n += (x & 127) * scale;
-      if (!(x & 128)) return n;
+      if (!(x & 128)) {
+        if (n > Number.MAX_SAFE_INTEGER) throw bad();
+        return n;
+      }
     }
   };
   while (i < b.length) {
@@ -295,6 +315,7 @@ function decodeRow(data, idx) {
   const n = (list, f) => list.find((x) => x.f === f)?.varint ?? 0;
   const gen = inner.find((x) => x.f === 12)?.bytes;
   const g = msg(gen);
+  if (n(g, 2) >= 1e9) throw new Error(`unreadable gen_metadata row ${idx}`);
   return {
     input: n(usage, 2),
     output: n(usage, 3),
