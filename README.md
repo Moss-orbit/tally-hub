@@ -99,8 +99,10 @@ absolute path of the `node` that ran it, backs the file up as `settings.json.bak
 prints the status line it replaced. The command it writes runs the newest installed version at every redraw,
 so a plugin update needs no new setup. Running it again changes nothing.
 
-The hooks need Claude Code 2.1.335 or newer (`Interrupt`; `StopFailure` arrived in 2.1.78). Without them the
-state can stay on `Working` or `Tool` after Esc, a denied permission or an API error until the next prompt.
+The plugin needs Claude Code 2.1.335 or newer: its hooks file names the `Interrupt` event, and an older
+Claude Code rejects the whole file, so no tally-hub hook loads and the State segment stays empty. The hooks
+start `node` from the `PATH` Claude Code was started with; setup warns when it finds no `node` there (for
+example a node from nvm and a Claude Code started outside your shell profile).
 A Stop hook that keeps Claude going (such as `/goal`) fires no event when the work resumes, so the state shows
 `Idle` until the next tool call. The hooks write one small file per session under
 `$XDG_CACHE_HOME/tally-hub/state/` (default `~/.cache/tally-hub/state/`).
@@ -122,6 +124,21 @@ state, so it needs no hooks. After `git pull` in the clone, run `agy plugin inst
 
 Uninstall: `node ~/.gemini/config/plugins/tally-hub/dist/tally-hub.js setup agy --remove`, then
 `agy plugin uninstall tally-hub`.
+
+### Codex
+
+Codex's status line cannot run a command: it shows built-in items only. `setup codex` picks the ones closest
+to tally-hub's order (model, directory, branch, state, cost, context, 5h and weekly limits, tokens):
+
+```sh
+node ~/.gemini/config/plugins/tally-hub/dist/tally-hub.js setup codex   # or any clone's dist/tally-hub.js
+```
+
+It writes `status_line` into the `[tui]` table of `$CODEX_HOME/config.toml` (else `~/.codex/config.toml`),
+adding the table when there is none and changing no other line, with the same backup, printout and rerun
+rules. A `tui` written inline (`tui = { … }`) or dotted (`tui.status_line = …`) is refused. Codex draws these
+items itself, so the look, colours and bars are Codex's, not tally-hub's; Codex has no plan or duration item.
+`setup codex --remove` takes the line out only when it is exactly tally-hub's list.
 
 ### Try it
 

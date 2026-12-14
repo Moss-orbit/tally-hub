@@ -1,5 +1,5 @@
 // src/main.ts
-import { closeSync, fstatSync, mkdirSync as mkdirSync2, openSync, readFileSync as readFileSync2, readSync, renameSync as renameSync2, statSync as statSync3, writeFileSync as writeFileSync2 } from "node:fs";
+import { closeSync, fstatSync, mkdirSync as mkdirSync2, openSync, readFileSync as readFileSync2, readSync, renameSync as renameSync2, statSync as statSync4, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import { join as join2 } from "node:path";
 
@@ -336,63 +336,146 @@ function decodeRow(data, idx) {
 }
 
 // src/setup.ts
-import { copyFileSync, existsSync as existsSync2, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, existsSync as existsSync2, mkdirSync, readFileSync, realpathSync, renameSync, statSync as statSync3, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+var CODEX_ITEMS = [
+  "model-with-reasoning",
+  "current-dir",
+  "git-branch",
+  "run-state",
+  "estimated-thread-cost",
+  "context-used",
+  "five-hour-limit",
+  "weekly-limit",
+  "used-tokens"
+];
 var sh = (s) => /^[\w./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
 function statusLineCommand(host) {
   const bundle = fileURLToPath(import.meta.url);
   const node = process.execPath;
   const cached = host === "claude" ? bundle.match(/^(.*\/plugins\/cache\/[^/]+\/[^/]+)\/[^/]+\/dist\/tally-hub\.js$/) : null;
   if (!cached) return `${sh(node)} ${sh(bundle)}`;
-  return `d=$(ls -d ${sh(cached[1])}/*/ | sort -V | tail -1) && exec ${sh(node)} "\${d}dist/tally-hub.js"`;
+  return `d=$(printf '%s\\n' ${sh(cached[1])}/*/ | sort -V | tail -1); [ -f "\${d}dist/tally-hub.js" ] && exec ${sh(node)} "\${d}dist/tally-hub.js"`;
 }
 var ours = (command) => typeof command === "string" && command.includes("tally-hub.js");
-var stamp2 = () => (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
-function runSetup(args2, fail2) {
-  const [host, ...flags] = args2;
-  if (host !== "claude" && host !== "agy") fail2(`setup takes "claude" or "agy", got ${JSON.stringify(host)}`);
-  const remove = flags.includes("--remove");
-  const file = host === "claude" ? join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "settings.json") : join(homedir(), ".gemini", "antigravity-cli", "settings.json");
-  let text;
+var stamp2 = () => (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").replace("T", "-").replace(".", "-").slice(0, 19);
+function save(file, existed, next) {
+  if (!existed) {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, next);
+    return;
+  }
+  const target = realpathSync(file);
+  const backup = `${file}.bak-tally-hub-${stamp2()}`;
+  copyFileSync(target, backup, constants.COPYFILE_EXCL);
+  console.log(`backup: ${backup}`);
+  const mode = statSync3(target).mode & 511;
+  const tmp = `${target}.${process.pid}.tmp`;
+  writeFileSync(tmp, next);
+  chmodSync(tmp, mode);
+  renameSync(tmp, target);
+}
+function configDir(variable, fallback, fail2) {
+  const value = process.env[variable];
+  if (value === "") fail2(`${variable} is set but empty; set it to a folder or unset it`);
+  return value ?? fallback;
+}
+function setupJson(host, remove, fail2) {
+  const file = host === "claude" ? join(configDir("CLAUDE_CONFIG_DIR", join(homedir(), ".claude"), fail2), "settings.json") : join(homedir(), ".gemini", "antigravity-cli", "settings.json");
+  const existed = existsSync2(file);
   let settings = {};
-  if (existsSync2(file)) {
-    text = readFileSync(file, "utf8");
+  if (existed) {
     let parsed;
     try {
-      parsed = JSON.parse(text);
+      parsed = JSON.parse(readFileSync(file, "utf8"));
     } catch (e) {
       fail2(`${file} is not valid JSON (${e.message}); nothing was written`);
     }
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) fail2(`${file} is not a JSON object; nothing was written`);
     settings = parsed;
   }
-  const previous = settings.statusLine?.command;
+  const current = settings.statusLine;
+  const previous = current?.command;
   if (remove) {
     if (previous === void 0) return void console.log(`${file}: no statusLine to remove`);
     if (!ours(previous)) return void console.log(`${file}: the statusLine is not tally-hub's, left as is: ${previous}`);
     delete settings.statusLine;
   } else {
-    settings.statusLine = { type: "command", command: statusLineCommand(host) };
+    const command = statusLineCommand(host);
+    if (current?.type === "command" && previous === command) return void console.log(`${file}: already set, nothing changed`);
+    const kept = typeof current === "object" && current !== null && !Array.isArray(current) ? current : {};
+    settings.statusLine = { ...kept, type: "command", command };
   }
-  const next = JSON.stringify(settings, null, 2) + "\n";
-  if (next === text) return void console.log(`${file}: already set, nothing changed`);
-  if (text !== void 0) {
-    const backup = `${file}.bak-tally-hub-${stamp2()}`;
-    copyFileSync(file, backup);
-    console.log(`backup: ${backup}`);
-  }
-  mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, next);
-  renameSync(tmp, file);
+  save(file, existed, JSON.stringify(settings, null, 2) + "\n");
   console.log(`previous statusLine: ${previous ?? "none"}`);
   console.log(remove ? `${file}: statusLine removed` : `${file}: statusLine set to ${settings.statusLine.command}`);
 }
+function setupCodex(remove, fail2) {
+  const file = join(configDir("CODEX_HOME", join(homedir(), ".codex"), fail2), "config.toml");
+  const existed = existsSync2(file);
+  const text = existed ? readFileSync(file, "utf8") : "";
+  const lines = text.split("\n");
+  if (lines.some((l) => /^\s*tui\s*=/.test(l) || /^\s*tui\s*\./.test(l))) {
+    fail2(`${file}: tui is written as an inline or dotted table; set [tui] status_line by hand, nothing was written`);
+  }
+  const header = lines.findIndex((l) => /^\s*\[\s*tui\s*\]\s*(#.*)?$/.test(l));
+  let start = -1;
+  let end = -1;
+  if (header >= 0) {
+    const next2 = lines.findIndex((l, i) => i > header && /^\s*\[/.test(l));
+    const stop = next2 < 0 ? lines.length : next2;
+    start = lines.findIndex((l, i) => i > header && i < stop && /^\s*status_line\s*=/.test(l));
+    if (start >= 0) {
+      let depth = 0;
+      for (end = start; end < stop; end++) {
+        depth += (lines[end].match(/\[/g) ?? []).length - (lines[end].match(/\]/g) ?? []).length;
+        if (depth <= 0) break;
+      }
+      if (end >= stop) fail2(`${file}: [tui] status_line has no closing bracket; nothing was written`);
+    }
+  }
+  const current = start >= 0 ? lines.slice(start, end + 1).join("\n") : void 0;
+  const items = current === void 0 ? void 0 : [...current.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+  const mine = items !== void 0 && items.join("\n") === CODEX_ITEMS.join("\n");
+  const line = `status_line = [${CODEX_ITEMS.map((i) => `"${i}"`).join(", ")}]`;
+  let next;
+  if (remove) {
+    if (current === void 0) return void console.log(`${file}: no [tui] status_line to remove`);
+    if (!mine) return void console.log(`${file}: the [tui] status_line is not tally-hub's, left as is: ${current}`);
+    next = [...lines.slice(0, start), ...lines.slice(end + 1)].join("\n");
+  } else if (mine) {
+    return void console.log(`${file}: already set, nothing changed`);
+  } else if (start >= 0) {
+    next = [...lines.slice(0, start), line, ...lines.slice(end + 1)].join("\n");
+  } else if (header >= 0) {
+    next = [...lines.slice(0, header + 1), line, ...lines.slice(header + 1)].join("\n");
+  } else {
+    const base = text === "" || text.endsWith("\n") ? text : `${text}
+`;
+    next = `${base}${base === "" ? "" : "\n"}[tui]
+${line}
+`;
+  }
+  save(file, existed, next);
+  console.log(`previous [tui] status_line: ${current ?? "none"}`);
+  console.log(remove ? `${file}: [tui] status_line removed` : `${file}: [tui] ${line}`);
+}
+function runSetup(args2, fail2) {
+  const [host, ...flags] = args2;
+  if (host !== "claude" && host !== "agy" && host !== "codex") fail2(`setup takes "claude", "agy" or "codex", got ${JSON.stringify(host)}`);
+  const unknown = flags.find((f) => f !== "--remove");
+  if (unknown !== void 0) fail2(`setup ${host}: unknown argument ${JSON.stringify(unknown)} (only --remove)`);
+  const remove = flags.includes("--remove");
+  if (host === "codex") return setupCodex(remove, fail2);
+  if (host === "claude" && !remove && !(process.env.PATH ?? "").split(delimiter).some((d) => d !== "" && existsSync2(join(d, "node")))) {
+    console.log("warning: no node on PATH; the plugin's hooks need node on the PATH Claude Code starts with");
+  }
+  setupJson(host, remove, fail2);
+}
 
-// src/main.ts
-var TRANSCRIPT_TAIL_BYTES = 256 * 1024;
+// src/hookstate.ts
 var HOOK_STATE = {
   UserPromptSubmit: "Working",
   PreToolUse: "Tool",
@@ -404,6 +487,9 @@ var HOOK_STATE = {
   StopFailure: "Idle"
   // nor when the turn ends on an API error
 };
+
+// src/main.ts
+var TRANSCRIPT_TAIL_BYTES = 256 * 1024;
 var SAFE_ID = /^[A-Za-z0-9_-]+$/;
 function fail(reason) {
   process.stderr.write(`tally-hub: ${reason}
@@ -452,7 +538,7 @@ function transcriptTail(path) {
 }
 var agyDbPath = (conversationId) => join2(homedir2(), ".gemini", "antigravity-cli", "conversations", `${conversationId}.db`);
 function agyStartedAt(conversationId) {
-  const st = statSync3(agyDbPath(conversationId));
+  const st = statSync4(agyDbPath(conversationId));
   return st.birthtimeMs > 0 ? st.birthtime : void 0;
 }
 function runHook() {

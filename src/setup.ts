@@ -1,72 +1,171 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+type Fail = (reason: string) => never;
+
+/** spec setup_codex: Codex's built-in status line items closest to tally-hub's order (no plan or duration item). */
+export const CODEX_ITEMS = [
+  "model-with-reasoning",
+  "current-dir",
+  "git-branch",
+  "run-state",
+  "estimated-thread-cost",
+  "context-used",
+  "five-hour-limit",
+  "weekly-limit",
+  "used-tokens",
+];
 
 /** POSIX shell quoting; a plain path stays bare. */
 const sh = (s: string) => (/^[\w./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 
 /**
- * The statusLine command for a host. Hosts run it through a shell. Run from Claude Code's plugin cache
- * (<cache>/<marketplace>/<plugin>/<version>/dist/tally-hub.js), it picks the newest installed version at
- * every redraw, so a plugin update needs no new setup; run from anywhere else, it runs this bundle.
+ * The statusLine command for Claude Code or agy; both run it through a shell. Run from Claude Code's plugin
+ * cache (<cache>/<marketplace>/<plugin>/<version>/dist/tally-hub.js), it picks the newest installed version at
+ * every redraw, so a plugin update needs no new setup, and fails when none is left; run from anywhere else,
+ * it runs this bundle. The folders are listed by the shell's glob, not ls, so ls colour settings cannot leak in.
  */
 function statusLineCommand(host: "claude" | "agy"): string {
   const bundle = fileURLToPath(import.meta.url);
   const node = process.execPath;
   const cached = host === "claude" ? bundle.match(/^(.*\/plugins\/cache\/[^/]+\/[^/]+)\/[^/]+\/dist\/tally-hub\.js$/) : null;
   if (!cached) return `${sh(node)} ${sh(bundle)}`;
-  return `d=$(ls -d ${sh(cached[1])}/*/ | sort -V | tail -1) && exec ${sh(node)} "\${d}dist/tally-hub.js"`;
+  return (
+    `d=$(printf '%s\\n' ${sh(cached[1])}/*/ | sort -V | tail -1); ` +
+    `[ -f "\${d}dist/tally-hub.js" ] && exec ${sh(node)} "\${d}dist/tally-hub.js"`
+  );
 }
 
 const ours = (command: unknown) => typeof command === "string" && command.includes("tally-hub.js");
 
-const stamp = () => new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+const stamp = () => new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").replace(".", "-").slice(0, 19);
 
-/** spec setup_claude / setup_agy / setup_remove / setup_errors: `tally-hub setup claude|agy [--remove]`. */
-export function runSetup(args: string[], fail: (reason: string) => never): void {
-  const [host, ...flags] = args;
-  if (host !== "claude" && host !== "agy") fail(`setup takes "claude" or "agy", got ${JSON.stringify(host)}`);
-  const remove = flags.includes("--remove");
+/** Backs up, then writes through a symlink to its target, keeping the file's mode. */
+function save(file: string, existed: boolean, next: string): void {
+  if (!existed) {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, next);
+    return;
+  }
+  const target = realpathSync(file);
+  const backup = `${file}.bak-tally-hub-${stamp()}`;
+  copyFileSync(target, backup, constants.COPYFILE_EXCL); // never replace an earlier backup
+  console.log(`backup: ${backup}`);
+  const mode = statSync(target).mode & 0o777;
+  const tmp = `${target}.${process.pid}.tmp`;
+  writeFileSync(tmp, next);
+  chmodSync(tmp, mode);
+  renameSync(tmp, target);
+}
+
+function configDir(variable: "CLAUDE_CONFIG_DIR" | "CODEX_HOME", fallback: string, fail: Fail): string {
+  const value = process.env[variable];
+  if (value === "") fail(`${variable} is set but empty; set it to a folder or unset it`);
+  return value ?? fallback;
+}
+
+/** spec setup_claude / setup_agy / setup_remove / setup_errors: the statusLine in a JSON settings file. */
+function setupJson(host: "claude" | "agy", remove: boolean, fail: Fail): void {
   const file =
     host === "claude"
-      ? join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "settings.json")
+      ? join(configDir("CLAUDE_CONFIG_DIR", join(homedir(), ".claude"), fail), "settings.json")
       : join(homedir(), ".gemini", "antigravity-cli", "settings.json");
-
-  let text: string | undefined;
+  const existed = existsSync(file);
   let settings: Record<string, any> = {};
-  if (existsSync(file)) {
-    text = readFileSync(file, "utf8");
+  if (existed) {
     let parsed: unknown;
     try {
-      parsed = JSON.parse(text);
+      parsed = JSON.parse(readFileSync(file, "utf8"));
     } catch (e) {
       fail(`${file} is not valid JSON (${(e as Error).message}); nothing was written`);
     }
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) fail(`${file} is not a JSON object; nothing was written`);
     settings = parsed as Record<string, any>;
   }
-
-  const previous = settings.statusLine?.command;
+  const current = settings.statusLine;
+  const previous = current?.command;
   if (remove) {
     if (previous === undefined) return void console.log(`${file}: no statusLine to remove`);
     if (!ours(previous)) return void console.log(`${file}: the statusLine is not tally-hub's, left as is: ${previous}`);
     delete settings.statusLine;
   } else {
-    settings.statusLine = { type: "command", command: statusLineCommand(host) };
+    const command = statusLineCommand(host);
+    if (current?.type === "command" && previous === command) return void console.log(`${file}: already set, nothing changed`);
+    // other statusLine keys (padding, refreshInterval) stay
+    const kept = typeof current === "object" && current !== null && !Array.isArray(current) ? current : {};
+    settings.statusLine = { ...kept, type: "command", command };
   }
-
-  const next = JSON.stringify(settings, null, 2) + "\n";
-  if (next === text) return void console.log(`${file}: already set, nothing changed`);
-  if (text !== undefined) {
-    const backup = `${file}.bak-tally-hub-${stamp()}`;
-    copyFileSync(file, backup);
-    console.log(`backup: ${backup}`);
-  }
-  mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, next);
-  renameSync(tmp, file);
+  save(file, existed, JSON.stringify(settings, null, 2) + "\n");
   console.log(`previous statusLine: ${previous ?? "none"}`);
   console.log(remove ? `${file}: statusLine removed` : `${file}: statusLine set to ${settings.statusLine.command}`);
+}
+
+/**
+ * spec setup_codex: `status_line` in config.toml's [tui] table. Only a [tui] header table is edited, line by
+ * line, so every other byte stays; a tui written inline or dotted is refused rather than guessed at.
+ */
+function setupCodex(remove: boolean, fail: Fail): void {
+  const file = join(configDir("CODEX_HOME", join(homedir(), ".codex"), fail), "config.toml");
+  const existed = existsSync(file);
+  const text = existed ? readFileSync(file, "utf8") : "";
+  const lines = text.split("\n");
+  if (lines.some((l) => /^\s*tui\s*=/.test(l) || /^\s*tui\s*\./.test(l))) {
+    fail(`${file}: tui is written as an inline or dotted table; set [tui] status_line by hand, nothing was written`);
+  }
+  const header = lines.findIndex((l) => /^\s*\[\s*tui\s*\]\s*(#.*)?$/.test(l));
+  let start = -1;
+  let end = -1;
+  if (header >= 0) {
+    const next = lines.findIndex((l, i) => i > header && /^\s*\[/.test(l));
+    const stop = next < 0 ? lines.length : next;
+    start = lines.findIndex((l, i) => i > header && i < stop && /^\s*status_line\s*=/.test(l));
+    if (start >= 0) {
+      let depth = 0;
+      for (end = start; end < stop; end++) {
+        depth += (lines[end].match(/\[/g) ?? []).length - (lines[end].match(/\]/g) ?? []).length;
+        if (depth <= 0) break;
+      }
+      if (end >= stop) fail(`${file}: [tui] status_line has no closing bracket; nothing was written`);
+    }
+  }
+  const current = start >= 0 ? lines.slice(start, end + 1).join("\n") : undefined;
+  const items = current === undefined ? undefined : [...current.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+  const mine = items !== undefined && items.join("\n") === CODEX_ITEMS.join("\n");
+  const line = `status_line = [${CODEX_ITEMS.map((i) => `"${i}"`).join(", ")}]`;
+
+  let next: string;
+  if (remove) {
+    if (current === undefined) return void console.log(`${file}: no [tui] status_line to remove`);
+    if (!mine) return void console.log(`${file}: the [tui] status_line is not tally-hub's, left as is: ${current}`);
+    next = [...lines.slice(0, start), ...lines.slice(end + 1)].join("\n");
+  } else if (mine) {
+    return void console.log(`${file}: already set, nothing changed`);
+  } else if (start >= 0) {
+    next = [...lines.slice(0, start), line, ...lines.slice(end + 1)].join("\n");
+  } else if (header >= 0) {
+    next = [...lines.slice(0, header + 1), line, ...lines.slice(header + 1)].join("\n");
+  } else {
+    const base = text === "" || text.endsWith("\n") ? text : `${text}\n`;
+    next = `${base}${base === "" ? "" : "\n"}[tui]\n${line}\n`;
+  }
+  save(file, existed, next);
+  console.log(`previous [tui] status_line: ${current ?? "none"}`);
+  console.log(remove ? `${file}: [tui] status_line removed` : `${file}: [tui] ${line}`);
+}
+
+/** spec setup_*: `tally-hub setup claude|agy|codex [--remove]`. */
+export function runSetup(args: string[], fail: Fail): void {
+  const [host, ...flags] = args;
+  if (host !== "claude" && host !== "agy" && host !== "codex") fail(`setup takes "claude", "agy" or "codex", got ${JSON.stringify(host)}`);
+  const unknown = flags.find((f) => f !== "--remove");
+  if (unknown !== undefined) fail(`setup ${host}: unknown argument ${JSON.stringify(unknown)} (only --remove)`);
+  const remove = flags.includes("--remove");
+  if (host === "codex") return setupCodex(remove, fail);
+  if (host === "claude" && !remove && !(process.env.PATH ?? "").split(delimiter).some((d) => d !== "" && existsSync(join(d, "node")))) {
+    // spec setup_claude: the plugin's hooks start `node` from Claude Code's PATH
+    console.log("warning: no node on PATH; the plugin's hooks need node on the PATH Claude Code starts with");
+  }
+  setupJson(host, remove, fail);
 }

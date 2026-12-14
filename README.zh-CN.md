@@ -90,8 +90,9 @@ Tokens 206k  in 205k (99% cached)  out 1.4k • 86 tok/s
 写之前先备份成 `settings.json.bak-tally-hub-<时间>`，并打印被替换的 status line。写入的命令每次重绘都运行
 已安装的最新版本，所以插件升级后不用重新 setup。重复运行不会改动任何东西。
 
-hooks 需要 Claude Code 2.1.335 或更新版本（`Interrupt`；`StopFailure` 从 2.1.78 起才有）。没有它们的话，按 Esc、
-拒绝权限或遇到 API 报错后，状态可能一直停在 `Working` 或 `Tool`，直到下一次发送提示。会让 Claude 继续干活的
+插件需要 Claude Code 2.1.335 或更新版本：它的 hooks 文件里有 `Interrupt` 事件，更旧的 Claude Code 会拒绝整个文件，
+tally-hub 的 hook 一个都不会加载，状态段一直为空。这些 hook 从 Claude Code 启动时的 `PATH` 里找 `node`；setup 在那里
+找不到 `node` 时会给出警告（比如 node 是 nvm 装的，而 Claude Code 不是从加载了 shell 配置的终端启动的）。会让 Claude 继续干活的
 Stop hook（比如 `/goal`）在继续时不触发任何事件，所以状态会显示 `Idle`，直到下一次调用工具。这些 hooks 在
 `$XDG_CACHE_HOME/tally-hub/state/`（默认 `~/.cache/tally-hub/state/`）下每个会话写一个小文件。
 
@@ -110,6 +111,20 @@ node ~/.gemini/config/plugins/tally-hub/dist/tally-hub.js setup agy
 再执行一次 `agy plugin install ./tally-hub`。
 
 卸载：先 `node ~/.gemini/config/plugins/tally-hub/dist/tally-hub.js setup agy --remove`，再 `agy plugin uninstall tally-hub`。
+
+### Codex
+
+Codex 的状态栏不能运行命令，只能显示它自带的条目。`setup codex` 按 tally-hub 的顺序挑了最接近的几项（模型、目录、
+分支、状态、费用、Context、5h 和周额度、Tokens）：
+
+```sh
+node ~/.gemini/config/plugins/tally-hub/dist/tally-hub.js setup codex   # 也可以用任何一份 clone 里的 dist/tally-hub.js
+```
+
+它把 `status_line` 写进 `$CODEX_HOME/config.toml`（没设时写 `~/.codex/config.toml`）的 `[tui]` 表里，没有这张表就加上，
+其他行一个不动；备份、打印和重复运行的规则和另外两个一样。`tui` 写成内联表（`tui = { … }`）或点号键
+（`tui.status_line = …`）时拒绝修改。这些条目由 Codex 自己画，样式、颜色和进度条都是 Codex 的，不是 tally-hub 的；
+Codex 没有套餐和时长条目。`setup codex --remove` 只在内容和 tally-hub 那组完全一样时才删掉这一行。
 
 ### 试一下
 

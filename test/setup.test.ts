@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { HOOK_STATE } from "../src/hookstate.ts";
 
 const BIN = join(import.meta.dirname, "..", "dist", "tally-hub.js");
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "tally-hub-setup-")));
@@ -105,7 +106,7 @@ test("setup_errors: unparseable settings are left alone and the setup fails", ()
 test("cc_hooks: the plugin's hooks.json runs the bundle for every event the hook handles", () => {
   const root = join(import.meta.dirname, "..");
   const hooks = json(join(root, "hooks", "hooks.json")).hooks;
-  assert.deepEqual(Object.keys(hooks).sort(), ["Interrupt", "PostToolUse", "PostToolUseFailure", "PreToolUse", "Stop", "StopFailure", "UserPromptSubmit"]);
+  assert.deepEqual(Object.keys(hooks).sort(), Object.keys(HOOK_STATE).sort()); // one rule: the events the hook handles
   for (const entries of Object.values(hooks) as any[]) {
     assert.deepEqual(entries.flatMap((e: any) => e.hooks.map((h: any) => h.command)), ['node "${CLAUDE_PLUGIN_ROOT}/dist/tally-hub.js" hook']);
   }

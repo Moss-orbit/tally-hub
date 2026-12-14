@@ -5,19 +5,11 @@ import { readGit } from "./git.ts";
 import { render, workspaceDir } from "./render.ts";
 import { readAgyUsage } from "./agydb.ts";
 import { runSetup } from "./setup.ts";
+import { HOOK_STATE } from "./hookstate.ts";
 
 type Json = any;
 
 const TRANSCRIPT_TAIL_BYTES = 256 * 1024;
-const HOOK_STATE: Record<string, string> = {
-  UserPromptSubmit: "Working",
-  PreToolUse: "Tool",
-  PostToolUse: "Working",
-  PostToolUseFailure: "Working",
-  Stop: "Idle",
-  Interrupt: "Idle", // Stop does not fire when the user interrupts
-  StopFailure: "Idle", // nor when the turn ends on an API error
-};
 const SAFE_ID = /^[A-Za-z0-9_-]+$/; // ids become file names
 
 function fail(reason: string): never {
