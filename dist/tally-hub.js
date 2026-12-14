@@ -1193,7 +1193,7 @@ function setupCodex(remove, fail2) {
     fail2(`${file} is not valid TOML (${e.message.split("\n")[0]}); nothing was written`);
   }
   const currentList = before.tui?.status_line;
-  const mine = Array.isArray(currentList) && currentList.join("\n") === CODEX_ITEMS.join("\n");
+  const mine = canon(currentList) === canon(CODEX_ITEMS);
   const shown = currentList === void 0 ? "none" : canon(currentList);
   if (remove && currentList === void 0) return void console.log(`${file}: no [tui] status_line to remove`);
   if (remove && !mine) return void console.log(`${file}: the [tui] status_line is not tally-hub's, left as is: ${shown}`);
