@@ -391,3 +391,21 @@ test("line23_color: lines 2 and 3 are cyan, only the filled blocks take the usag
   const empty = render({ context_window: { used_percentage: 0 } }, { now: NOW, git: null, icons: false });
   assert.equal(empty, `${ESC(36, "Context ")}${ESC(36, "░░░░░░░░░░ 0%")}`);
 });
+
+test("line1_colors + icons: every identity icon takes its segment's colour", () => {
+  const p = { model: { display_name: "Opus 4.5" }, workspace: { current_dir: "/x/app" }, cost: { total_cost_usd: 1, total_duration_ms: 60_000 } };
+  const env = { now: NOW, git: { branch: "main", dirty: false }, icons: true, state: "Idle", claudeConfig: { oauthAccount: { organizationType: "claude_pro" } } };
+  assert.equal(
+    render(p, env),
+    `${ESC("1;97", " Opus 4.5")}  ${ESC(35, " Pro")}${DOT}${ESC(34, " app")}${DOT}${ESC(32, " main")}${DOT}` +
+      `${ESC(90, " Idle")}${DOT} $1.00${DOT}${ESC(90, " 1m")}`,
+  );
+});
+
+test("layout + line23_color: line 3 joins Tokens and speed with a grey bullet, both cyan", () => {
+  const p = { context_window: { current_usage: { input_tokens: 1000, cache_creation_input_tokens: 0, cache_read_input_tokens: 99_000, output_tokens: 19_000 } } };
+  assert.equal(
+    render(p, { ...noGit, transcriptTail: transcript }),
+    `${ESC(36, "Tokens 119k  in 100k (99% cached)  out 19k")}${DOT}${ESC(36, "86 tok/s")}`,
+  );
+});
