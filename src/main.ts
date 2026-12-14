@@ -11,7 +11,10 @@ const HOOK_STATE: Record<string, string> = {
   UserPromptSubmit: "Working",
   PreToolUse: "Tool",
   PostToolUse: "Working",
+  PostToolUseFailure: "Working",
   Stop: "Idle",
+  Interrupt: "Idle", // Stop does not fire when the user interrupts
+  StopFailure: "Idle", // nor when the turn ends on an API error
 };
 const SAFE_ID = /^[A-Za-z0-9_-]+$/; // ids become file names
 
@@ -20,27 +23,32 @@ function fail(reason: string): never {
   process.exit(1);
 }
 
-function readStdinObject(): Json {
+function readStdinObject(what: string): Json {
   let payload: unknown;
   try {
     payload = JSON.parse(readFileSync(0, "utf8"));
   } catch (e) {
-    fail(`stdin is not a statusLine payload: ${(e as Error).message}`);
+    fail(`stdin is not a ${what}: ${(e as Error).message}`);
   }
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
-    fail("stdin is not a statusLine payload: expected a JSON object");
+    fail(`stdin is not a ${what}: expected a JSON object`);
   }
   return payload;
 }
 
 const isMissing = (e: unknown) => (e as NodeJS.ErrnoException).code === "ENOENT";
 
-function readIfExists(path: string): string | undefined {
+/**
+ * spec side_files: an optional local file that is missing gives no segment; one that exists but
+ * cannot be read or parsed gives no segment and a line on stderr. The status line itself survives.
+ */
+function optional<T>(what: string, read: () => T | undefined): T | undefined {
   try {
-    return readFileSync(path, "utf8");
+    return read();
   } catch (e) {
     if (isMissing(e)) return undefined;
-    throw e;
+    process.stderr.write(`tally-hub: skipping ${what}: ${(e as Error).message}\n`);
+    return undefined;
   }
 }
 
@@ -48,23 +56,12 @@ const stateFile = (sessionId: string) =>
   join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "tally-hub", "state", sessionId);
 
 function claudeConfig(): unknown {
-  const text = readIfExists(join(process.env.CLAUDE_CONFIG_DIR || homedir(), ".claude.json"));
-  if (text === undefined) return undefined;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined; // Claude Code rewrites this file often; a half-written copy just means no plan this frame
-  }
+  const path = join(process.env.CLAUDE_CONFIG_DIR || homedir(), ".claude.json");
+  return optional(path, () => JSON.parse(readFileSync(path, "utf8")));
 }
 
 function transcriptTail(path: string): string | undefined {
-  let fd: number;
-  try {
-    fd = openSync(path, "r");
-  } catch (e) {
-    if (isMissing(e)) return undefined;
-    throw e;
-  }
+  const fd = openSync(path, "r");
   try {
     const size = fstatSync(fd).size;
     const length = Math.min(size, TRANSCRIPT_TAIL_BYTES);
@@ -78,13 +75,13 @@ function transcriptTail(path: string): string | undefined {
 
 function agyStartedAt(conversationId: string): Date | undefined {
   const db = join(homedir(), ".gemini", "antigravity-cli", "conversations", `${conversationId}.db`);
-  const st = statSync(db, { throwIfNoEntry: false });
+  const st = statSync(db);
   // birthtime is 0 on file systems that do not record it
   return st && st.birthtimeMs > 0 ? st.birthtime : undefined;
 }
 
 function runHook(): void {
-  const input = readStdinObject();
+  const input = readStdinObject("hook payload");
   const state = HOOK_STATE[input.hook_event_name];
   if (!state) return;
   const id = input.session_id;
@@ -97,7 +94,7 @@ function runHook(): void {
 }
 
 function runStatusline(icons: boolean): void {
-  const p = readStdinObject();
+  const p = readStdinObject("statusLine payload");
   const dir = workspaceDir(p);
   const id = (v: unknown) => (typeof v === "string" && SAFE_ID.test(v) ? v : undefined);
   const isAgy = p.product === "antigravity";
@@ -108,9 +105,10 @@ function runStatusline(icons: boolean): void {
     git: dir === undefined ? null : readGit(dir),
     icons,
     claudeConfig: isAgy ? undefined : claudeConfig(),
-    state: !isAgy && sessionId ? readIfExists(stateFile(sessionId))?.trim() : undefined,
-    agyStartedAt: isAgy && conversationId ? agyStartedAt(conversationId) : undefined,
-    transcriptTail: !isAgy && typeof p.transcript_path === "string" ? transcriptTail(p.transcript_path) : undefined,
+    state: !isAgy && sessionId ? optional("hook state", () => readFileSync(stateFile(sessionId), "utf8").trim()) : undefined,
+    agyStartedAt: isAgy && conversationId ? optional("agy conversation database", () => agyStartedAt(conversationId)) : undefined,
+    transcriptTail:
+      !isAgy && typeof p.transcript_path === "string" ? optional("transcript", () => transcriptTail(p.transcript_path)) : undefined,
   });
   process.stdout.write(out + "\n");
 }

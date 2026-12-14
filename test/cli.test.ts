@@ -167,7 +167,7 @@ test("cc_state: the hook writes the session's state and the status line shows it
 test("cc_plan: read from .claude.json in HOME or CLAUDE_CONFIG_DIR; a half-written file omits it", () => {
   const env = sandbox();
   const p = JSON.stringify({ model: { display_name: "Opus 4.5" } });
-  writeFileSync(join(env.HOME!, ".claude.json"), JSON.stringify({ oauthAccount: { userRateLimitTier: "default_claude_max_5x" } }));
+  writeFileSync(join(env.HOME!, ".claude.json"), JSON.stringify({ oauthAccount: { organizationType: "claude_max", userRateLimitTier: "default_claude_max_5x" } }));
   assert.equal(plain(run(p, env).stdout).trim(), "Opus 4.5 | Max 5x");
   const configDir = tmp();
   writeFileSync(join(configDir, ".claude.json"), JSON.stringify({ oauthAccount: { organizationType: "claude_pro" } }));

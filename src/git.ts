@@ -8,7 +8,8 @@ import type { Git } from "./render.ts";
  * directory first, which is the user's workspace here, so a bare "git" could run a repo's git.exe.
  */
 export function findOnPath(name: string, pathEnv: string, isFile: (p: string) => boolean): string | undefined {
-  for (const dir of pathEnv.split(";")) {
+  for (const entry of pathEnv.split(";")) {
+    const dir = entry.replace(/^"(.*)"$/, "$1"); // installers may quote entries with spaces
     if (!win32.isAbsolute(dir)) continue; // an empty or relative entry means the workspace
     const candidate = win32.join(dir, `${name}.exe`);
     if (isFile(candidate)) return candidate;
@@ -33,9 +34,10 @@ export function readGit(cwd: string): Git {
       env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" }, // never refresh the index under a concurrent commit
     });
   } catch (e) {
-    const err = e as NodeJS.ErrnoException & { status?: number | null };
-    // spec no_git: git missing (or cwd gone), too slow, or refusing (not a repo, dubious ownership)
-    if (err.code === "ENOENT" || err.code === "ETIMEDOUT" || (typeof err.status === "number" && err.status !== 0)) return null;
+    const err = e as NodeJS.ErrnoException & { status?: number | null; signal?: string | null };
+    // spec no_git / git_safety: git missing (or cwd gone), too slow, refusing (not a repo, dubious
+    // ownership), or killed by a signal (a crash; Windows reports the same as an exit code)
+    if (err.code === "ENOENT" || err.code === "ETIMEDOUT" || (typeof err.status === "number" && err.status !== 0) || err.signal) return null;
     throw e;
   }
   const lines = out.split("\n").filter(Boolean);

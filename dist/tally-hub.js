@@ -8,7 +8,8 @@ import { execFileSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { win32 } from "node:path";
 function findOnPath(name, pathEnv, isFile2) {
-  for (const dir of pathEnv.split(";")) {
+  for (const entry of pathEnv.split(";")) {
+    const dir = entry.replace(/^"(.*)"$/, "$1");
     if (!win32.isAbsolute(dir)) continue;
     const candidate = win32.join(dir, `${name}.exe`);
     if (isFile2(candidate)) return candidate;
@@ -34,7 +35,7 @@ function readGit(cwd) {
     });
   } catch (e) {
     const err = e;
-    if (err.code === "ENOENT" || err.code === "ETIMEDOUT" || typeof err.status === "number" && err.status !== 0) return null;
+    if (err.code === "ENOENT" || err.code === "ETIMEDOUT" || typeof err.status === "number" && err.status !== 0 || err.signal) return null;
     throw e;
   }
   const lines = out.split("\n").filter(Boolean);
@@ -72,9 +73,11 @@ var ORG_PLAN = {
 };
 function claudePlan(config) {
   const account = config?.oauthAccount;
+  const org = str(account?.organizationType);
   const max = str(account?.userRateLimitTier)?.match(/max_(\d+x)/);
-  if (max) return `Max ${max[1]}`;
-  return ORG_PLAN[str(account?.organizationType) ?? ""];
+  if (max && org === "claude_max") return `Max ${max[1]}`;
+  if (max && org === "claude_team") return "Team Premium";
+  return org !== void 0 && Object.hasOwn(ORG_PLAN, org) ? ORG_PLAN[org] : void 0;
 }
 function claudeTokens(p) {
   const u = p.context_window?.current_usage;
@@ -84,9 +87,10 @@ function claudeTokens(p) {
   const output = num(u?.output_tokens);
   if (fresh === void 0 || created === void 0 || read === void 0 || output === void 0) return void 0;
   const input = fresh + created + read;
+  if (input + output === 0) return void 0;
   return { input, output, cachedPct: input > 0 ? read / input * 100 : void 0 };
 }
-function transcriptTiming(tail) {
+function transcriptSpeed(tail) {
   if (!tail) return void 0;
   const entries = [];
   for (const line of tail.split("\n")) {
@@ -96,18 +100,19 @@ function transcriptTiming(tail) {
     } catch {
     }
   }
-  const last = [...entries].reverse().find((e) => e.type === "assistant" && str(e.message?.id));
+  const isResponse = (e) => e.type === "assistant" && !e.isApiErrorMessage && e.message?.model !== "<synthetic>";
+  const last = [...entries].reverse().find((e) => isResponse(e) && str(e.message?.id));
   if (!last) return void 0;
   const id = last.message.id;
   const first = entries.findIndex((e) => e.type === "assistant" && e.message?.id === id);
   const start = entries.slice(0, first).reverse().find((e) => e.type === "user");
   if (!start) return void 0;
   const t0 = Date.parse(start.timestamp);
-  const ttftSec = (Date.parse(entries[first].timestamp) - t0) / 1e3;
+  const firstSec = (Date.parse(entries[first].timestamp) - t0) / 1e3;
   const spanSec = (Date.parse(last.timestamp) - t0) / 1e3;
-  if (!Number.isFinite(ttftSec) || ttftSec < 0) return void 0;
+  if (!Number.isFinite(firstSec) || firstSec < 0) return void 0;
   const output = num(last.message?.usage?.output_tokens);
-  return { ttftSec, tokPerSec: output !== void 0 && spanSec >= 0.5 ? output / spanSec : void 0 };
+  return output !== void 0 && spanSec >= 0.5 ? output / spanSec : void 0;
 }
 function fromClaude(p, env) {
   const ccWindow = (w) => {
@@ -125,7 +130,7 @@ function fromClaude(p, env) {
     cost: num(p.cost?.total_cost_usd),
     durationSec: num(p.cost?.total_duration_ms) === void 0 ? void 0 : p.cost.total_duration_ms / 1e3,
     tokens: claudeTokens(p),
-    timing: transcriptTiming(env.transcriptTail),
+    tokPerSec: transcriptSpeed(env.transcriptTail),
     context: contextOf(p),
     fiveHour: ccWindow(p.rate_limits?.five_hour),
     weekly: ccWindow(p.rate_limits?.seven_day)
@@ -143,7 +148,7 @@ function fromAgy(p, env) {
   const state = str(p.agent_state)?.replace(/_/g, " ");
   return {
     // "Gemini 3.5 Flash (High)" -> "3.5 Flash High"
-    model: model?.replace(/^(Gemini|Claude) /, "").replace(/\((.*)\)/, "$1"),
+    model: model?.replace(/^(Gemini|Claude) /, "").replace(/\(([^)]*)\)/g, "$1"),
     plan: str(p.plan_tier)?.replace(/^Google AI /, ""),
     state: state && state[0].toUpperCase() + state.slice(1),
     dir: workspaceDir(p),
@@ -218,10 +223,7 @@ function render(payload, env) {
     const cached = cachedPct === void 0 ? "" : ` (${Math.floor(cachedPct)}% cached)`;
     perf.push(`Tokens ${tokens(input + output)} [in ${tokens(input)}${cached} \xB7 out ${tokens(output)}]`);
   }
-  if (hud.timing) {
-    perf.push(`TTFT ${hud.timing.ttftSec.toFixed(1)}s`);
-    if (hud.timing.tokPerSec !== void 0) perf.push(`${Math.round(hud.timing.tokPerSec)} tok/s`);
-  }
+  if (hud.tokPerSec !== void 0) perf.push(`${Math.round(hud.tokPerSec)} tok/s`);
   return [identity, usage, perf].map((line) => line.join(" \u2502 ")).filter(Boolean).join("\n");
 }
 
@@ -231,7 +233,12 @@ var HOOK_STATE = {
   UserPromptSubmit: "Working",
   PreToolUse: "Tool",
   PostToolUse: "Working",
-  Stop: "Idle"
+  PostToolUseFailure: "Working",
+  Stop: "Idle",
+  Interrupt: "Idle",
+  // Stop does not fire when the user interrupts
+  StopFailure: "Idle"
+  // nor when the turn ends on an API error
 };
 var SAFE_ID = /^[A-Za-z0-9_-]+$/;
 function fail(reason) {
@@ -239,45 +246,36 @@ function fail(reason) {
 `);
   process.exit(1);
 }
-function readStdinObject() {
+function readStdinObject(what) {
   let payload;
   try {
     payload = JSON.parse(readFileSync(0, "utf8"));
   } catch (e) {
-    fail(`stdin is not a statusLine payload: ${e.message}`);
+    fail(`stdin is not a ${what}: ${e.message}`);
   }
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
-    fail("stdin is not a statusLine payload: expected a JSON object");
+    fail(`stdin is not a ${what}: expected a JSON object`);
   }
   return payload;
 }
 var isMissing = (e) => e.code === "ENOENT";
-function readIfExists(path) {
+function optional(what, read) {
   try {
-    return readFileSync(path, "utf8");
+    return read();
   } catch (e) {
     if (isMissing(e)) return void 0;
-    throw e;
+    process.stderr.write(`tally-hub: skipping ${what}: ${e.message}
+`);
+    return void 0;
   }
 }
 var stateFile = (sessionId) => join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "tally-hub", "state", sessionId);
 function claudeConfig() {
-  const text = readIfExists(join(process.env.CLAUDE_CONFIG_DIR || homedir(), ".claude.json"));
-  if (text === void 0) return void 0;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return void 0;
-  }
+  const path = join(process.env.CLAUDE_CONFIG_DIR || homedir(), ".claude.json");
+  return optional(path, () => JSON.parse(readFileSync(path, "utf8")));
 }
 function transcriptTail(path) {
-  let fd;
-  try {
-    fd = openSync(path, "r");
-  } catch (e) {
-    if (isMissing(e)) return void 0;
-    throw e;
-  }
+  const fd = openSync(path, "r");
   try {
     const size = fstatSync(fd).size;
     const length = Math.min(size, TRANSCRIPT_TAIL_BYTES);
@@ -290,11 +288,11 @@ function transcriptTail(path) {
 }
 function agyStartedAt(conversationId) {
   const db = join(homedir(), ".gemini", "antigravity-cli", "conversations", `${conversationId}.db`);
-  const st = statSync2(db, { throwIfNoEntry: false });
+  const st = statSync2(db);
   return st && st.birthtimeMs > 0 ? st.birthtime : void 0;
 }
 function runHook() {
-  const input = readStdinObject();
+  const input = readStdinObject("hook payload");
   const state = HOOK_STATE[input.hook_event_name];
   if (!state) return;
   const id = input.session_id;
@@ -306,7 +304,7 @@ function runHook() {
   renameSync(tmp, file);
 }
 function runStatusline(icons) {
-  const p = readStdinObject();
+  const p = readStdinObject("statusLine payload");
   const dir = workspaceDir(p);
   const id = (v) => typeof v === "string" && SAFE_ID.test(v) ? v : void 0;
   const isAgy = p.product === "antigravity";
@@ -317,9 +315,9 @@ function runStatusline(icons) {
     git: dir === void 0 ? null : readGit(dir),
     icons,
     claudeConfig: isAgy ? void 0 : claudeConfig(),
-    state: !isAgy && sessionId ? readIfExists(stateFile(sessionId))?.trim() : void 0,
-    agyStartedAt: isAgy && conversationId ? agyStartedAt(conversationId) : void 0,
-    transcriptTail: !isAgy && typeof p.transcript_path === "string" ? transcriptTail(p.transcript_path) : void 0
+    state: !isAgy && sessionId ? optional("hook state", () => readFileSync(stateFile(sessionId), "utf8").trim()) : void 0,
+    agyStartedAt: isAgy && conversationId ? optional("agy conversation database", () => agyStartedAt(conversationId)) : void 0,
+    transcriptTail: !isAgy && typeof p.transcript_path === "string" ? optional("transcript", () => transcriptTail(p.transcript_path)) : void 0
   });
   process.stdout.write(out + "\n");
 }

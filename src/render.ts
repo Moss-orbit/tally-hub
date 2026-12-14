@@ -9,7 +9,7 @@ export type Env = {
   state?: string;
   /** Creation time of the agy conversation database. */
   agyStartedAt?: Date;
-  /** The last bytes of the Claude Code transcript, for TTFT and speed. */
+  /** The last bytes of the Claude Code transcript, for the output speed. */
   transcriptTail?: string;
 };
 
@@ -34,7 +34,7 @@ type Hud = {
   cost?: number;
   durationSec?: number;
   tokens?: { input: number; output: number; cachedPct?: number };
-  timing?: { ttftSec: number; tokPerSec?: number };
+  tokPerSec?: number;
   context?: { usedPct: number; used?: number; size?: number };
   fiveHour?: Window;
   weekly?: Window;
@@ -64,9 +64,12 @@ const ORG_PLAN: Record<string, string> = {
 
 function claudePlan(config: Json): string | undefined {
   const account = config?.oauthAccount;
+  const org = str(account?.organizationType);
   const max = str(account?.userRateLimitTier)?.match(/max_(\d+x)/);
-  if (max) return `Max ${max[1]}`;
-  return ORG_PLAN[str(account?.organizationType) ?? ""];
+  // Claude Code's own naming: a team seat on a Max rate limit is Team Premium.
+  if (max && org === "claude_max") return `Max ${max[1]}`;
+  if (max && org === "claude_team") return "Team Premium";
+  return org !== undefined && Object.hasOwn(ORG_PLAN, org) ? ORG_PLAN[org] : undefined;
 }
 
 function claudeTokens(p: Json): Hud["tokens"] {
@@ -77,15 +80,16 @@ function claudeTokens(p: Json): Hud["tokens"] {
   const output = num(u?.output_tokens);
   if (fresh === undefined || created === undefined || read === undefined || output === undefined) return undefined;
   const input = fresh + created + read;
+  if (input + output === 0) return undefined; // all zeros right after /compact: the docs say treat as empty
   return { input, output, cachedPct: input > 0 ? (read / input) * 100 : undefined };
 }
 
 /**
- * TTFT and speed of the latest response in a transcript tail. Each content block of a response is
- * its own entry, stamped when the block completes; the request starts at the user / tool_result
- * entry before the response's first entry. Speed counts from the request start, TTFT included.
+ * Output speed of the latest response in a transcript tail. Each content block of a response is
+ * its own entry, stamped when the block completes, so the first token's time is not recorded; the
+ * request starts at the user / tool_result entry before the response's first entry.
  */
-function transcriptTiming(tail: string | undefined): Hud["timing"] {
+function transcriptSpeed(tail: string | undefined): number | undefined {
   if (!tail) return undefined;
   const entries: Json[] = [];
   for (const line of tail.split("\n")) {
@@ -96,18 +100,20 @@ function transcriptTiming(tail: string | undefined): Hud["timing"] {
       // ponytail: the tail starts mid-line and the host may be appending; unparseable lines carry no timing.
     }
   }
-  const last = [...entries].reverse().find((e) => e.type === "assistant" && str(e.message?.id));
+  // Claude Code's own error notices (rate limits, API errors) are assistant entries too, not responses.
+  const isResponse = (e: Json) => e.type === "assistant" && !e.isApiErrorMessage && e.message?.model !== "<synthetic>";
+  const last = [...entries].reverse().find((e) => isResponse(e) && str(e.message?.id));
   if (!last) return undefined;
   const id = last.message.id;
   const first = entries.findIndex((e) => e.type === "assistant" && e.message?.id === id);
   const start = entries.slice(0, first).reverse().find((e) => e.type === "user");
   if (!start) return undefined;
   const t0 = Date.parse(start.timestamp);
-  const ttftSec = (Date.parse(entries[first].timestamp) - t0) / 1000;
+  const firstSec = (Date.parse(entries[first].timestamp) - t0) / 1000;
   const spanSec = (Date.parse(last.timestamp) - t0) / 1000;
-  if (!Number.isFinite(ttftSec) || ttftSec < 0) return undefined;
+  if (!Number.isFinite(firstSec) || firstSec < 0) return undefined; // unparseable or out-of-order stamps
   const output = num(last.message?.usage?.output_tokens);
-  return { ttftSec, tokPerSec: output !== undefined && spanSec >= 0.5 ? output / spanSec : undefined };
+  return output !== undefined && spanSec >= 0.5 ? output / spanSec : undefined;
 }
 
 function fromClaude(p: Json, env: Env): Hud {
@@ -126,7 +132,7 @@ function fromClaude(p: Json, env: Env): Hud {
     cost: num(p.cost?.total_cost_usd),
     durationSec: num(p.cost?.total_duration_ms) === undefined ? undefined : p.cost.total_duration_ms / 1000,
     tokens: claudeTokens(p),
-    timing: transcriptTiming(env.transcriptTail),
+    tokPerSec: transcriptSpeed(env.transcriptTail),
     context: contextOf(p),
     fiveHour: ccWindow(p.rate_limits?.five_hour),
     weekly: ccWindow(p.rate_limits?.seven_day),
@@ -146,7 +152,7 @@ function fromAgy(p: Json, env: Env): Hud {
   const state = str(p.agent_state)?.replace(/_/g, " ");
   return {
     // "Gemini 3.5 Flash (High)" -> "3.5 Flash High"
-    model: model?.replace(/^(Gemini|Claude) /, "").replace(/\((.*)\)/, "$1"),
+    model: model?.replace(/^(Gemini|Claude) /, "").replace(/\(([^)]*)\)/g, "$1"),
     plan: str(p.plan_tier)?.replace(/^Google AI /, ""),
     state: state && state[0].toUpperCase() + state.slice(1),
     dir: workspaceDir(p),
@@ -233,10 +239,7 @@ export function render(payload: unknown, env: Env): string {
     const cached = cachedPct === undefined ? "" : ` (${Math.floor(cachedPct)}% cached)`; // 99.99% is not "100%"
     perf.push(`Tokens ${tokens(input + output)} [in ${tokens(input)}${cached} · out ${tokens(output)}]`);
   }
-  if (hud.timing) {
-    perf.push(`TTFT ${hud.timing.ttftSec.toFixed(1)}s`);
-    if (hud.timing.tokPerSec !== undefined) perf.push(`${Math.round(hud.timing.tokPerSec)} tok/s`);
-  }
+  if (hud.tokPerSec !== undefined) perf.push(`${Math.round(hud.tokPerSec)} tok/s`);
 
   return [identity, usage, perf].map((line) => line.join(" │ ")).filter(Boolean).join("\n");
 }
