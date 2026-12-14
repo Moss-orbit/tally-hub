@@ -11,7 +11,7 @@ export type AgyUsage = { input: number; output: number; cacheRead: number; genSe
  * A missing database throws ENOENT (callers' `optional()` treats that as absent); no row with output is
  * undefined; a database that cannot be opened or decoded throws (spec agy_side_file).
  */
-export function readAgyUsage(dbPath: string, beforeClose = () => {}): AgyUsage | undefined {
+export function readAgyUsage(dbPath: string, beforeClose = () => {}, _load?: (id: string) => any): AgyUsage | undefined {
   // Taken for every read: a missing file throws ENOENT here, before SQLite could report it another way;
   // only an immutable read compares it afterwards.
   const before = stamp(dbPath);
