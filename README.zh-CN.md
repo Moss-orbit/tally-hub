@@ -16,7 +16,7 @@ agy 下：
 ```
  3.5 Flash High   Pro •  my-app •  main •  Idle •  42m
 Context █░░░░░░░░░ 12% 125k/1M •  ████████░░ 82% ↻ 1h 52m •  █░░░░░░░░░ 13% ↻ 4d 21h
-Tokens 130k  in 125k  out 5k
+Tokens 191k  in 191k (98% cached)  out 205 • 299 tok/s
 ```
 
 图标是 [Nerd Font](https://www.nerdfonts.com/) 字符。Ghostty、WezTerm、kitty 自带；其他终端需要把终端字体设成某个
@@ -41,8 +41,8 @@ Tokens 206k  in 205k (99% cached)  out 1.4k • 86 tok/s
 | 时长 | `cost.total_duration_ms` | `~/.gemini/antigravity-cli/conversations/<conversation_id>.db` 创建至今的时间 |
 | Context | `context_window.used_percentage`，后面跟 `total_input_tokens / context_window_size` | 同左 |
 | Usage（5h / 周） | `rate_limits.five_hour` / `seven_day` | `quota.gemini-5h` / `gemini-weekly`；模型名含 claude、gpt 或 oss 的读 `3p-*` |
-| Tokens | 最近一次请求的 `context_window.current_usage` | `total_input_tokens` / `total_output_tokens` |
-| 速度 | 从 transcript 最后 256 KiB 估算 | — |
+| Tokens | 最近一次请求的 `context_window.current_usage` | 会话数据库 `gen_metadata` 里最近一次有输出的请求；没有时用 `total_input_tokens` / `total_output_tokens` |
+| 速度 | 从 transcript 最后 256 KiB 估算 | 这次请求的输出 ÷ 它记录的生成耗时（不足 0.5 秒不显示） |
 
 - 拿不到数据的段直接省略，不造数。
 - Usage 一律显示**已用**百分比，agy 的 `remaining_fraction` 会换算。
@@ -54,6 +54,8 @@ Tokens 206k  in 205k (99% cached)  out 1.4k • 86 tok/s
 - 速度是最近一次回复的输出 token 数，除以从请求（user 或 tool_result 条目）到这次回复最后一个条目的时间；不足
   0.5 秒不显示。这是估算值：transcript 在每个内容块写完时才记时间，给不出首 token 的时间，所以 HUD 不显示 TTFT。
   Claude Code 自己写的 API 报错条目会被跳过。
+- agy 的 `gen_metadata` 是没有公开格式的 protobuf，字段编号取自 agy-hud，并用本机会话核对过。读它需要 `node:sqlite`
+  （Node 22.13 及以上）；没有时 agy 的 Tokens 行退回 payload 的总数，并在 stderr 写明原因。
 - 可选的本地文件（transcript、`.claude.json`、hook 状态、agy 会话数据库）不存在时，只是省略对应的段。存在但读不了
   （`.claude.json` 还包括解析不了）时，同样省略那一段，并把原因写到 stderr；status line 其余部分照常显示。transcript
   里解析不了的行会逐行跳过，因为读到的末尾往往从半行开始。
@@ -143,7 +145,7 @@ npm run build   # 只打包 dist/tally-hub.js
 
 ## 还没做
 
-- agy 的缓存率、TTFT 和速度（数据在 agy 的 SQLite 会话数据库里）
+- TTFT。agy 有记录，Claude Code 没有，所以两边都不显示。
 - 会话名，配置计数（CLAUDE.md、MCP 服务器、hooks）
 - 清理旧的 hook 状态文件（每个会话一个小文件）
 - 按终端宽度截断，配置文件

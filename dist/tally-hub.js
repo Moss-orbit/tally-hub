@@ -1,5 +1,5 @@
 // src/main.ts
-import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync as statSync2, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync as statSync3, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -153,11 +153,17 @@ function fromAgy(p, env) {
     state: state && state[0].toUpperCase() + state.slice(1),
     dir: workspaceDir(p),
     durationSec: env.agyStartedAt && (env.now.getTime() - env.agyStartedAt.getTime()) / 1e3,
-    tokens: agyTokens(p),
+    // spec agy_tokens / agy_speed: the database's newest request when there is one, else the payload totals
+    tokens: env.agyUsage ? agyRequestTokens(env.agyUsage) : agyTokens(p),
+    tokPerSec: env.agyUsage?.genSec !== void 0 && env.agyUsage.genSec >= 0.5 ? env.agyUsage.output / env.agyUsage.genSec : void 0,
     context: contextOf(p),
     fiveHour: agyWindow(p.quota?.[`${family}-5h`]),
     weekly: agyWindow(p.quota?.[`${family}-weekly`])
   };
+}
+function agyRequestTokens(u) {
+  const input = u.input + u.cacheRead;
+  return { input, output: u.output, cachedPct: input > 0 ? u.cacheRead / input * 100 : void 0 };
 }
 function agyTokens(p) {
   const input = num(p.context_window?.total_input_tokens);
@@ -232,6 +238,71 @@ function render(payload, env) {
   return [identity, usage, perf].map((line) => line.join(SEP)).filter(Boolean).join("\n");
 }
 
+// src/agydb.ts
+import { createRequire } from "node:module";
+import { statSync as statSync2 } from "node:fs";
+var NEWEST_ROWS = 8;
+function readAgyUsage(dbPath) {
+  statSync2(dbPath);
+  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const rows = db.prepare(`SELECT idx, data FROM gen_metadata ORDER BY idx DESC LIMIT ${NEWEST_ROWS}`).all();
+    for (const row of rows) {
+      const usage = decodeRow(row.data, row.idx);
+      if (usage.output > 0) return usage;
+    }
+    return void 0;
+  } finally {
+    db.close();
+  }
+}
+function fields(b, idx) {
+  const bad = () => new Error(`unreadable gen_metadata row ${idx}`);
+  const out = [];
+  let i = 0;
+  const varint = () => {
+    let n = 0;
+    for (let scale = 1; ; scale *= 128) {
+      if (i >= b.length || scale > 2 ** 49) throw bad();
+      const x = b[i++];
+      n += (x & 127) * scale;
+      if (!(x & 128)) return n;
+    }
+  };
+  while (i < b.length) {
+    const key = varint();
+    const f = Math.floor(key / 8), wire = key % 8;
+    if (wire === 0) out.push({ f, varint: varint() });
+    else if (wire === 2) {
+      const n = varint();
+      if (i + n > b.length) throw bad();
+      out.push({ f, bytes: b.subarray(i, i + n) });
+      i += n;
+    } else if (wire === 1) i += 8;
+    else if (wire === 5) i += 4;
+    else throw bad();
+  }
+  if (i !== b.length) throw bad();
+  return out;
+}
+function decodeRow(data, idx) {
+  if (!(data instanceof Uint8Array)) throw new Error(`unreadable gen_metadata row ${idx}`);
+  const msg = (b) => b === void 0 ? [] : fields(b, idx);
+  const top = msg(data).find((x) => x.f === 1)?.bytes;
+  const inner = msg(top);
+  const usage = msg(inner.find((x) => x.f === 4)?.bytes);
+  const n = (list, f) => list.find((x) => x.f === f)?.varint ?? 0;
+  const gen = inner.find((x) => x.f === 12)?.bytes;
+  const g = msg(gen);
+  return {
+    input: n(usage, 2),
+    output: n(usage, 3),
+    cacheRead: n(usage, 5),
+    genSec: gen === void 0 ? void 0 : n(g, 1) + n(g, 2) / 1e9
+  };
+}
+
 // src/main.ts
 var TRANSCRIPT_TAIL_BYTES = 256 * 1024;
 var HOOK_STATE = {
@@ -291,9 +362,9 @@ function transcriptTail(path) {
     closeSync(fd);
   }
 }
+var agyDbPath = (conversationId) => join(homedir(), ".gemini", "antigravity-cli", "conversations", `${conversationId}.db`);
 function agyStartedAt(conversationId) {
-  const db = join(homedir(), ".gemini", "antigravity-cli", "conversations", `${conversationId}.db`);
-  const st = statSync2(db);
+  const st = statSync3(agyDbPath(conversationId));
   return st.birthtimeMs > 0 ? st.birthtime : void 0;
 }
 function runHook() {
@@ -323,6 +394,7 @@ function runStatusline(icons) {
     claudeConfig: isAgy ? void 0 : claudeConfig(),
     state: !isAgy && sessionId ? optional("hook state", () => readFileSync(stateFile(sessionId), "utf8").trim()) : void 0,
     agyStartedAt: isAgy && conversationId ? optional("agy conversation database", () => agyStartedAt(conversationId)) : void 0,
+    agyUsage: isAgy && conversationId ? optional("agy conversation database", () => readAgyUsage(agyDbPath(conversationId))) : void 0,
     transcriptTail: !isAgy && typeof p.transcript_path === "string" ? optional("transcript", () => transcriptTail(p.transcript_path)) : void 0
   });
   process.stdout.write(out + "\n");

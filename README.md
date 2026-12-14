@@ -16,7 +16,7 @@ Under agy:
 ```
  3.5 Flash High   Pro •  my-app •  main •  Idle •  42m
 Context █░░░░░░░░░ 12% 125k/1M •  ████████░░ 82% ↻ 1h 52m •  █░░░░░░░░░ 13% ↻ 4d 21h
-Tokens 130k  in 125k  out 5k
+Tokens 191k  in 191k (98% cached)  out 205 • 299 tok/s
 ```
 
 The icons are [Nerd Font](https://www.nerdfonts.com/) glyphs. Ghostty, WezTerm and kitty ship them; other
@@ -41,8 +41,8 @@ Tokens 206k  in 205k (99% cached)  out 1.4k • 86 tok/s
 | Duration | `cost.total_duration_ms` | age of `~/.gemini/antigravity-cli/conversations/<conversation_id>.db` |
 | Context | `context_window.used_percentage`, then `total_input_tokens / context_window_size` | same |
 | Usage, 5h and weekly | `rate_limits.five_hour` / `seven_day` | `quota.gemini-5h` / `gemini-weekly`; models named claude, gpt or oss read `3p-*` |
-| Tokens | `context_window.current_usage` of the latest request | `total_input_tokens` / `total_output_tokens` |
-| Speed | estimated from the last 256 KiB of the transcript | — |
+| Tokens | `context_window.current_usage` of the latest request | the newest request with output in `gen_metadata` of the conversation database; without one, `total_input_tokens` / `total_output_tokens` |
+| Speed | estimated from the last 256 KiB of the transcript | output over the recorded generation time of that request (none under 0.5 s) |
 
 - A segment whose data is missing is left out. Nothing is invented.
 - Usage shows the **used** percentage; agy's `remaining_fraction` is converted.
@@ -57,6 +57,9 @@ Tokens 206k  in 205k (99% cached)  out 1.4k • 86 tok/s
   tool-result entry) to the response's last entry; spans under 0.5 s show no speed. It is an estimate:
   the transcript stamps each content block when it completes, so it cannot give the time to the first
   token, and the HUD shows no TTFT. Claude Code's own API-error notices are skipped.
+- agy's `gen_metadata` is undocumented protobuf; its field numbers were taken from agy-hud and checked against
+  local conversations. Reading it needs `node:sqlite` (Node 22.13+); without it the agy Tokens line falls
+  back to the payload totals and says why on stderr.
 - An optional local file (the transcript, `.claude.json`, the hook state, agy's conversation database)
   that is missing just leaves its segment out. One that exists but cannot be read (or, for `.claude.json`,
   parsed) also leaves its segment out and writes the reason to stderr; the rest of the status line still
@@ -153,7 +156,7 @@ npm run build   # bundle dist/tally-hub.js only
 
 ## Not done yet
 
-- agy cache rate, TTFT and speed (they live in agy's SQLite conversation database)
+- TTFT. agy records it, Claude Code does not, so neither host shows it.
 - Session name, config counts (CLAUDE.md, MCP servers, hooks)
 - Cleaning up old hook state files (one small file per session)
 - Truncating to the terminal width, a config file

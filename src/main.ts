@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { readGit } from "./git.ts";
 import { render, workspaceDir } from "./render.ts";
+import { readAgyUsage } from "./agydb.ts";
 
 type Json = any;
 
@@ -73,9 +74,10 @@ function transcriptTail(path: string): string | undefined {
   }
 }
 
+const agyDbPath = (conversationId: string) => join(homedir(), ".gemini", "antigravity-cli", "conversations", `${conversationId}.db`);
+
 function agyStartedAt(conversationId: string): Date | undefined {
-  const db = join(homedir(), ".gemini", "antigravity-cli", "conversations", `${conversationId}.db`);
-  const st = statSync(db);
+  const st = statSync(agyDbPath(conversationId));
   // birthtime is 0 on file systems that do not record it
   return st.birthtimeMs > 0 ? st.birthtime : undefined;
 }
@@ -108,6 +110,7 @@ function runStatusline(icons: boolean): void {
     claudeConfig: isAgy ? undefined : claudeConfig(),
     state: !isAgy && sessionId ? optional("hook state", () => readFileSync(stateFile(sessionId), "utf8").trim()) : undefined,
     agyStartedAt: isAgy && conversationId ? optional("agy conversation database", () => agyStartedAt(conversationId)) : undefined,
+    agyUsage: isAgy && conversationId ? optional("agy conversation database", () => readAgyUsage(agyDbPath(conversationId))) : undefined,
     transcriptTail:
       !isAgy && typeof p.transcript_path === "string" ? optional("transcript", () => transcriptTail(p.transcript_path)) : undefined,
   });

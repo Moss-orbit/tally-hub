@@ -1,3 +1,5 @@
+import type { AgyUsage } from "./agydb.ts";
+
 export type Git = { branch: string; dirty: boolean } | null;
 export type Env = {
   now: Date;
@@ -9,6 +11,8 @@ export type Env = {
   state?: string;
   /** Creation time of the agy conversation database. */
   agyStartedAt?: Date;
+  /** The newest agy request with output, from the conversation database. */
+  agyUsage?: AgyUsage;
   /** The last bytes of the Claude Code transcript, for the output speed. */
   transcriptTail?: string;
 };
@@ -156,11 +160,18 @@ function fromAgy(p: Json, env: Env): Hud {
     state: state && state[0].toUpperCase() + state.slice(1),
     dir: workspaceDir(p),
     durationSec: env.agyStartedAt && (env.now.getTime() - env.agyStartedAt.getTime()) / 1000,
-    tokens: agyTokens(p),
+    // spec agy_tokens / agy_speed: the database's newest request when there is one, else the payload totals
+    tokens: env.agyUsage ? agyRequestTokens(env.agyUsage) : agyTokens(p),
+    tokPerSec: env.agyUsage?.genSec !== undefined && env.agyUsage.genSec >= 0.5 ? env.agyUsage.output / env.agyUsage.genSec : undefined,
     context: contextOf(p),
     fiveHour: agyWindow(p.quota?.[`${family}-5h`]),
     weekly: agyWindow(p.quota?.[`${family}-weekly`]),
   };
+}
+
+function agyRequestTokens(u: AgyUsage): Hud["tokens"] {
+  const input = u.input + u.cacheRead;
+  return { input, output: u.output, cachedPct: input > 0 ? (u.cacheRead / input) * 100 : undefined };
 }
 
 function agyTokens(p: Json): Hud["tokens"] {
