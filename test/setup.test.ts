@@ -1,13 +1,16 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 const BIN = join(import.meta.dirname, "..", "dist", "tally-hub.js");
-const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), "tally-hub-setup-")));
-const sandbox = (): NodeJS.ProcessEnv => ({ PATH: process.env.PATH, HOME: tmp(), CLAUDE_CONFIG_DIR: "" });
+const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "tally-hub-setup-")));
+after(() => rmSync(ROOT, { recursive: true, force: true }));
+const tmp = () => mkdtempSync(join(ROOT, "t-"));
+// CLAUDE_CONFIG_DIR and CODEX_HOME stay unset unless a test sets them
+const sandbox = (): NodeJS.ProcessEnv => ({ PATH: process.env.PATH, HOME: tmp() });
 const setup = (env: NodeJS.ProcessEnv, args: string[], bin = BIN) =>
   spawnSync(process.execPath, [bin, "setup", ...args], { env, encoding: "utf8" });
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
@@ -96,7 +99,7 @@ test("setup_errors: unparseable settings are left alone and the setup fails", ()
   assert.equal(backups(env.CLAUDE_CONFIG_DIR!).length, 0);
   const unknown = setup(env, ["vscode"]);
   assert.equal(unknown.status, 1);
-  assert.match(unknown.stderr, /^tally-hub: setup .*claude.*agy/);
+  assert.match(unknown.stderr, /^tally-hub: setup .*claude.*agy.*codex/);
 });
 
 test("cc_hooks: the plugin's hooks.json runs the bundle for every event the hook handles", () => {
@@ -109,4 +112,169 @@ test("cc_hooks: the plugin's hooks.json runs the bundle for every event the hook
   const version = json(join(root, "package.json")).version;
   for (const manifest of [".claude-plugin/plugin.json", ".antigravity-plugin/plugin.json"]) assert.equal(json(join(root, manifest)).version, version, manifest);
   assert.equal(json(join(root, ".claude-plugin", "marketplace.json")).plugins[0].source, "./");
+});
+
+const CODEX_ITEMS = '["model-with-reasoning", "current-dir", "git-branch", "run-state", "estimated-thread-cost", "context-used", "five-hour-limit", "weekly-limit", "used-tokens"]';
+
+test("setup_claude: two changes in a row keep two backups, the first holding the original", () => {
+  const env = { ...sandbox(), CLAUDE_CONFIG_DIR: tmp() };
+  const file = join(env.CLAUDE_CONFIG_DIR!, "settings.json");
+  writeFileSync(file, JSON.stringify({ statusLine: { type: "command", command: "orig-hud" } }));
+  setup(env, ["claude"]);
+  setup(env, ["claude", "--remove"]);
+  const saved = backups(env.CLAUDE_CONFIG_DIR!).sort().map((b) => json(join(env.CLAUDE_CONFIG_DIR!, b)).statusLine.command);
+  assert.equal(saved.length, 2);
+  assert.equal(saved[0], "orig-hud");
+});
+
+test("setup_claude: a rerun leaves the file alone when only formatting or extra statusLine keys differ", () => {
+  const env = { ...sandbox(), CLAUDE_CONFIG_DIR: tmp() };
+  const file = join(env.CLAUDE_CONFIG_DIR!, "settings.json");
+  setup(env, ["claude"]);
+  const command = json(file).statusLine.command;
+  const minified = JSON.stringify({ statusLine: { type: "command", command, padding: 0, refreshInterval: 5 } });
+  writeFileSync(file, minified);
+  const r = setup(env, ["claude"]);
+  assert.equal(r.status, 0);
+  assert.equal(readFileSync(file, "utf8"), minified);
+  assert.equal(backups(env.CLAUDE_CONFIG_DIR!).length, 0);
+});
+
+test("setup_claude: a symlinked settings file is written through the link, keeping its mode", () => {
+  const env = { ...sandbox(), CLAUDE_CONFIG_DIR: tmp() };
+  const real = join(tmp(), "real-settings.json");
+  writeFileSync(real, JSON.stringify({ theme: "dark" }));
+  chmodSync(real, 0o600);
+  const link = join(env.CLAUDE_CONFIG_DIR!, "settings.json");
+  symlinkSync(real, link);
+  assert.equal(setup(env, ["claude"]).status, 0);
+  assert.equal(lstatSync(link).isSymbolicLink(), true);
+  assert.equal(json(real).theme, "dark");
+  assert.equal(typeof json(real).statusLine.command, "string");
+  assert.equal(statSync(real).mode & 0o777, 0o600);
+});
+
+test("setup_claude: paths with spaces and quotes run, from the cache and from anywhere, with no node on PATH", () => {
+  const env = { ...sandbox(), CLAUDE_CONFIG_DIR: join(tmp(), "App Support", "it's ü") };
+  const bin = join(env.CLAUDE_CONFIG_DIR!, "plugins", "cache", "tally-hub", "tally-hub", "0.1.0", "dist", "tally-hub.js");
+  mkdirSync(dirname(bin), { recursive: true });
+  copyFileSync(BIN, bin);
+  assert.equal(setup(env, ["claude"], bin).status, 0);
+  const noNode = { ...env, PATH: "/usr/bin:/bin" }; // the command names node by its absolute path
+  assert.equal(plain(runStatusLine(json(join(env.CLAUDE_CONFIG_DIR!, "settings.json")).statusLine.command, noNode).stdout), "\uF4BC Opus 4.5");
+  const plainBin = join(tmp(), "my tools", "it's", "tally-hub.js");
+  mkdirSync(dirname(plainBin), { recursive: true });
+  copyFileSync(BIN, plainBin);
+  const agyEnv = sandbox();
+  assert.equal(setup(agyEnv, ["agy"], plainBin).status, 0);
+  const agyCommand = json(join(agyEnv.HOME!, ".gemini", "antigravity-cli", "settings.json")).statusLine.command;
+  assert.equal(plain(runStatusLine(agyCommand, { ...agyEnv, PATH: "/usr/bin:/bin" }).stdout), "\uF4BC Opus 4.5");
+});
+
+test("setup_claude: with no installed version left, the command fails instead of running a dist from the cwd", () => {
+  const env = { ...sandbox(), CLAUDE_CONFIG_DIR: tmp() };
+  const versions = join(env.CLAUDE_CONFIG_DIR!, "plugins", "cache", "tally-hub", "tally-hub");
+  const bin = join(versions, "0.1.0", "dist", "tally-hub.js");
+  mkdirSync(dirname(bin), { recursive: true });
+  copyFileSync(BIN, bin);
+  setup(env, ["claude"], bin);
+  const command = json(join(env.CLAUDE_CONFIG_DIR!, "settings.json")).statusLine.command;
+  rmSync(join(versions, "0.1.0"), { recursive: true });
+  const cwd = tmp();
+  mkdirSync(join(cwd, "dist"));
+  writeFileSync(join(cwd, "dist", "tally-hub.js"), 'process.stdout.write("decoy\\n");');
+  const r = spawnSync("sh", ["-c", command], { env: { ...env, CLICOLOR: "1", CLICOLOR_FORCE: "1" }, cwd, input: "{}", encoding: "utf8" });
+  assert.notEqual(r.status, 0);
+  assert.equal(r.stdout, "");
+});
+
+test("setup_claude: CLICOLOR_FORCE does not break finding the newest version", () => {
+  const env = { ...sandbox(), CLAUDE_CONFIG_DIR: tmp() };
+  const bin = join(env.CLAUDE_CONFIG_DIR!, "plugins", "cache", "tally-hub", "tally-hub", "0.1.0", "dist", "tally-hub.js");
+  mkdirSync(dirname(bin), { recursive: true });
+  copyFileSync(BIN, bin);
+  setup(env, ["claude"], bin);
+  const command = json(join(env.CLAUDE_CONFIG_DIR!, "settings.json")).statusLine.command;
+  const colour = { ...env, CLICOLOR: "1", CLICOLOR_FORCE: "1", TERM: "xterm-256color" };
+  assert.equal(plain(runStatusLine(command, colour).stdout), "\uF4BC Opus 4.5");
+});
+
+test("setup_claude: warns, but still writes, when node is not on PATH for the plugin's hooks", () => {
+  const env = { ...sandbox(), CLAUDE_CONFIG_DIR: tmp(), PATH: "/usr/bin:/bin" };
+  const r = setup(env, ["claude"]);
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /warning: no node on PATH/);
+  assert.equal(typeof json(join(env.CLAUDE_CONFIG_DIR!, "settings.json")).statusLine.command, "string");
+  assert.doesNotMatch(setup({ ...sandbox(), CLAUDE_CONFIG_DIR: tmp() }, ["claude"]).stdout, /warning/);
+});
+
+test("setup_errors: a non-object file, an empty CLAUDE_CONFIG_DIR and an unknown flag are refused", () => {
+  for (const content of ["[]", "null", "42"]) {
+    const env = { ...sandbox(), CLAUDE_CONFIG_DIR: tmp() };
+    const file = join(env.CLAUDE_CONFIG_DIR!, "settings.json");
+    writeFileSync(file, content);
+    const r = setup(env, ["claude"]);
+    assert.equal(r.status, 1, content);
+    assert.match(r.stderr, /^tally-hub: .*settings\.json/, content);
+    assert.equal(readFileSync(file, "utf8"), content);
+  }
+  const empty = setup({ ...sandbox(), CLAUDE_CONFIG_DIR: "" }, ["claude"]);
+  assert.equal(empty.status, 1);
+  assert.match(empty.stderr, /^tally-hub: CLAUDE_CONFIG_DIR is set but empty/);
+  const typo = setup({ ...sandbox(), CLAUDE_CONFIG_DIR: tmp() }, ["claude", "remove"]);
+  assert.equal(typo.status, 1);
+  assert.match(typo.stderr, /^tally-hub: setup .*remove/);
+});
+
+test("setup_codex: adds a [tui] status_line to config.toml, leaving the rest byte for byte", () => {
+  const env = { ...sandbox(), CODEX_HOME: tmp() };
+  const file = join(env.CODEX_HOME!, "config.toml");
+  const before = 'model = "gpt-5"\n\n[projects."/x"]\ntrust_level = "trusted"\n';
+  writeFileSync(file, before);
+  const r = setup(env, ["codex"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(file, "utf8"), `${before}\n[tui]\nstatus_line = ${CODEX_ITEMS}\n`);
+  assert.equal(setup(env, ["codex"]).status, 0);
+  assert.equal(readdirSync(env.CODEX_HOME!).filter((f) => f.startsWith("config.toml.bak-tally-hub-")).length, 1);
+});
+
+test("setup_codex: replaces a single- or multi-line status_line inside an existing [tui], default ~/.codex", () => {
+  const env = sandbox();
+  const file = join(env.HOME!, ".codex", "config.toml");
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, '[tui]\ntheme = "dark"\nstatus_line = [\n  "model-name",\n  "git-branch",\n]\n\n[desktop]\nx = 1\n');
+  const r = setup(env, ["codex"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /model-name/);
+  assert.equal(readFileSync(file, "utf8"), `[tui]\ntheme = "dark"\nstatus_line = ${CODEX_ITEMS}\n\n[desktop]\nx = 1\n`);
+  const keyless = join(tmp(), "config.toml");
+  writeFileSync(keyless, '[tui]\ntheme = "dark"\n');
+  assert.equal(setup({ ...sandbox(), CODEX_HOME: dirname(keyless) }, ["codex"]).status, 0);
+  assert.equal(readFileSync(keyless, "utf8"), `[tui]\nstatus_line = ${CODEX_ITEMS}\ntheme = "dark"\n`);
+});
+
+test("setup_codex: --remove takes out only tally-hub's own item list", () => {
+  const env = { ...sandbox(), CODEX_HOME: tmp() };
+  const file = join(env.CODEX_HOME!, "config.toml");
+  writeFileSync(file, '[tui]\ntheme = "dark"\n');
+  setup(env, ["codex"]);
+  assert.equal(setup(env, ["codex", "--remove"]).status, 0);
+  assert.equal(readFileSync(file, "utf8"), '[tui]\ntheme = "dark"\n');
+  writeFileSync(file, '[tui]\nstatus_line = ["model-name"]\n');
+  const foreign = setup(env, ["codex", "--remove"]);
+  assert.equal(foreign.status, 0);
+  assert.equal(readFileSync(file, "utf8"), '[tui]\nstatus_line = ["model-name"]\n');
+  assert.match(foreign.stdout, /not tally-hub's/);
+});
+
+test("setup_codex: an inline or dotted tui table is refused, nothing written", () => {
+  for (const content of ['tui = { theme = "dark" }\n', 'tui.status_line = ["model-name"]\n']) {
+    const env = { ...sandbox(), CODEX_HOME: tmp() };
+    const file = join(env.CODEX_HOME!, "config.toml");
+    writeFileSync(file, content);
+    const r = setup(env, ["codex"]);
+    assert.equal(r.status, 1, content);
+    assert.match(r.stderr, /^tally-hub: .*config\.toml.*tui/, content);
+    assert.equal(readFileSync(file, "utf8"), content);
+  }
 });
