@@ -27,7 +27,7 @@ test("setup_claude: writes the statusLine into CLAUDE_CONFIG_DIR, keeps other ke
   assert.equal(d.theme, "dark");
   assert.equal(d.statusLine.type, "command");
   assert.match(r.stdout, /old-hud/);
-  assert.equal(plain(runStatusLine(d.statusLine.command, env).stdout), "Opus 4.5");
+  assert.equal(plain(runStatusLine(d.statusLine.command, env).stdout), "\uF4BC Opus 4.5"); // the default output carries icons
   assert.equal(backups(env.CLAUDE_CONFIG_DIR!).length, 1);
   assert.equal(json(join(env.CLAUDE_CONFIG_DIR!, backups(env.CLAUDE_CONFIG_DIR!)[0])).statusLine.command, "old-hud");
   const again = setup(env, ["claude"]);
@@ -51,7 +51,7 @@ test("setup_claude: from the plugin cache, the statusLine runs the newest instal
   copyFileSync(BIN, v1);
   assert.equal(setup(env, ["claude"], v1).status, 0);
   const command = json(join(env.CLAUDE_CONFIG_DIR!, "settings.json")).statusLine.command;
-  assert.equal(plain(runStatusLine(command, env).stdout), "Opus 4.5");
+  assert.equal(plain(runStatusLine(command, env).stdout), "\uF4BC Opus 4.5"); // the default output carries icons
   const v2 = join(versions, "0.10.0", "dist", "tally-hub.js");
   mkdirSync(dirname(v2), { recursive: true });
   writeFileSync(v2, 'process.stdout.write("v0.10.0\\n");');
@@ -67,7 +67,7 @@ test("setup_agy: writes the agy statusLine to run this bundle, keeping other key
   assert.equal(r.status, 0, r.stderr);
   const d = json(file);
   assert.deepEqual(d.usageIndicators, ["context"]);
-  assert.equal(plain(runStatusLine(d.statusLine.command, env).stdout), "Opus 4.5");
+  assert.equal(plain(runStatusLine(d.statusLine.command, env).stdout), "\uF4BC Opus 4.5"); // the default output carries icons
   assert.equal(backups(dirname(file)).length, 1);
 });
 

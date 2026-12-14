@@ -1,1 +1,12 @@
-{ "name": "tally-hub", "plugins": [] }
+{
+  "name": "tally-hub",
+  "owner": { "name": "Moss-orbit" },
+  "plugins": [
+    {
+      "name": "tally-hub",
+      "source": "./",
+      "description": "Three-line status-line HUD for Claude Code and Antigravity CLI: model, plan, directory, git branch, state, cost, duration, context and quota bars, tokens and speed.",
+      "category": "productivity"
+    }
+  ]
+}

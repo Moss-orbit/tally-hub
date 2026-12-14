@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { readGit } from "./git.ts";
 import { render, workspaceDir } from "./render.ts";
 import { readAgyUsage } from "./agydb.ts";
+import { runSetup } from "./setup.ts";
 
 type Json = any;
 
@@ -119,4 +120,5 @@ function runStatusline(icons: boolean): void {
 
 const args = process.argv.slice(2);
 if (args[0] === "hook") runHook();
+else if (args[0] === "setup") runSetup(args.slice(1), fail);
 else runStatusline(!args.includes("--no-icons"));

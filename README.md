@@ -80,60 +80,48 @@ nothing is printed, the error goes to stderr and the exit code is 1. On Windows 
 
 ## Install
 
-Node 18 or newer. `dist/tally-hub.js` is a single bundled file with no runtime dependencies.
-
-```sh
-git clone <repo> ~/tally-hub
-```
-
-Use an absolute path to `node`: the host may start the command without your shell profile, so a node from
-nvm may not be on `PATH`.
+Node 22.15 or newer for everything (18 or newer without agy's cache rate and speed). `dist/tally-hub.js`
+is a single bundled file with no runtime dependencies, so nothing needs building.
 
 ### Claude Code
 
-`~/.claude/settings.json`:
+Inside Claude Code:
 
-```json
-{
-  "statusLine": {
-    "type": "command",
-    "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js"
-  },
-  "hooks": {
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
-    "PreToolUse": [{ "matcher": "", "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
-    "PostToolUse": [{ "matcher": "", "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
-    "PostToolUseFailure": [{ "matcher": "", "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
-    "Stop": [{ "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
-    "Interrupt": [{ "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
-    "StopFailure": [{ "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }]
-  }
-}
+```
+/plugin marketplace add Moss-orbit/tally-hub
+/plugin install tally-hub@tally-hub
+/tally-hub:setup
 ```
 
-The hooks are only needed for the State segment. `Interrupt` needs Claude Code 2.1.335 or newer and
-`StopFailure` 2.1.78 or newer. **On an older Claude Code, delete the entries it does not know:** before
-2.1.101 one unknown hook event makes Claude Code ignore the whole settings file, the `statusLine` entry
-included. Without them the state can stay on `Working` or `Tool` after Esc, a denied permission or an API
-error until the next prompt. A Stop hook that keeps Claude going (such as `/goal`) fires no event when the
-work resumes, so the state shows `Idle` until the next tool call. The hooks write one small file per session under
-`$XDG_CACHE_HOME/tally-hub/state/` (default `~/.cache/tally-hub/state/`). If you already have hooks for these
-events, add the tally-hub entry next to them.
+The plugin brings the hooks behind the State segment; `/tally-hub:setup` points the status line at it.
+Setup writes `statusLine` into `$CLAUDE_CONFIG_DIR/settings.json` (else `~/.claude/settings.json`) with the
+absolute path of the `node` that ran it, backs the file up as `settings.json.bak-tally-hub-<time>` first, and
+prints the status line it replaced. The command it writes runs the newest installed version at every redraw,
+so a plugin update needs no new setup. Running it again changes nothing.
+
+The hooks need Claude Code 2.1.335 or newer (`Interrupt`; `StopFailure` arrived in 2.1.78). Without them the
+state can stay on `Working` or `Tool` after Esc, a denied permission or an API error until the next prompt.
+A Stop hook that keeps Claude going (such as `/goal`) fires no event when the work resumes, so the state shows
+`Idle` until the next tool call. The hooks write one small file per session under
+`$XDG_CACHE_HOME/tally-hub/state/` (default `~/.cache/tally-hub/state/`).
+
+Uninstall: `/tally-hub:setup --remove` (it removes the status line only if it is tally-hub's), then
+`/plugin uninstall tally-hub@tally-hub`.
 
 ### agy
 
-`~/.gemini/antigravity-cli/settings.json`:
-
-```json
-{
-  "statusLine": {
-    "type": "command",
-    "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js"
-  }
-}
+```sh
+git clone https://github.com/Moss-orbit/tally-hub
+agy plugin install ./tally-hub
+node ~/.gemini/config/plugins/tally-hub/dist/tally-hub.js setup agy
 ```
 
-agy reports its own state, so it needs no hooks.
+`setup agy` writes `statusLine` into `~/.gemini/antigravity-cli/settings.json` the same way: absolute `node`
+path, a backup first, the replaced status line printed, nothing changed on a second run. agy reports its own
+state, so it needs no hooks. After `git pull` in the clone, run `agy plugin install ./tally-hub` again.
+
+Uninstall: `node ~/.gemini/config/plugins/tally-hub/dist/tally-hub.js setup agy --remove`, then
+`agy plugin uninstall tally-hub`.
 
 ### Try it
 

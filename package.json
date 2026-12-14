@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Status line HUD for Claude Code and agy",
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "private": true,
   "scripts": {
     "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node18 --outfile=dist/tally-hub.js",

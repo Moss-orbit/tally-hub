@@ -1,7 +1,7 @@
 // src/main.ts
-import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync as statSync3, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { closeSync, fstatSync, mkdirSync as mkdirSync2, openSync, readFileSync as readFileSync2, readSync, renameSync as renameSync2, statSync as statSync3, writeFileSync as writeFileSync2 } from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import { join as join2 } from "node:path";
 
 // src/git.ts
 import { execFileSync } from "node:child_process";
@@ -335,6 +335,62 @@ function decodeRow(data, idx) {
   };
 }
 
+// src/setup.ts
+import { copyFileSync, existsSync as existsSync2, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+var sh = (s) => /^[\w./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
+function statusLineCommand(host) {
+  const bundle = fileURLToPath(import.meta.url);
+  const node = process.execPath;
+  const cached = host === "claude" ? bundle.match(/^(.*\/plugins\/cache\/[^/]+\/[^/]+)\/[^/]+\/dist\/tally-hub\.js$/) : null;
+  if (!cached) return `${sh(node)} ${sh(bundle)}`;
+  return `d=$(ls -d ${sh(cached[1])}/*/ | sort -V | tail -1) && exec ${sh(node)} "\${d}dist/tally-hub.js"`;
+}
+var ours = (command) => typeof command === "string" && command.includes("tally-hub.js");
+var stamp2 = () => (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+function runSetup(args2, fail2) {
+  const [host, ...flags] = args2;
+  if (host !== "claude" && host !== "agy") fail2(`setup takes "claude" or "agy", got ${JSON.stringify(host)}`);
+  const remove = flags.includes("--remove");
+  const file = host === "claude" ? join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "settings.json") : join(homedir(), ".gemini", "antigravity-cli", "settings.json");
+  let text;
+  let settings = {};
+  if (existsSync2(file)) {
+    text = readFileSync(file, "utf8");
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (e) {
+      fail2(`${file} is not valid JSON (${e.message}); nothing was written`);
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) fail2(`${file} is not a JSON object; nothing was written`);
+    settings = parsed;
+  }
+  const previous = settings.statusLine?.command;
+  if (remove) {
+    if (previous === void 0) return void console.log(`${file}: no statusLine to remove`);
+    if (!ours(previous)) return void console.log(`${file}: the statusLine is not tally-hub's, left as is: ${previous}`);
+    delete settings.statusLine;
+  } else {
+    settings.statusLine = { type: "command", command: statusLineCommand(host) };
+  }
+  const next = JSON.stringify(settings, null, 2) + "\n";
+  if (next === text) return void console.log(`${file}: already set, nothing changed`);
+  if (text !== void 0) {
+    const backup = `${file}.bak-tally-hub-${stamp2()}`;
+    copyFileSync(file, backup);
+    console.log(`backup: ${backup}`);
+  }
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, next);
+  renameSync(tmp, file);
+  console.log(`previous statusLine: ${previous ?? "none"}`);
+  console.log(remove ? `${file}: statusLine removed` : `${file}: statusLine set to ${settings.statusLine.command}`);
+}
+
 // src/main.ts
 var TRANSCRIPT_TAIL_BYTES = 256 * 1024;
 var HOOK_STATE = {
@@ -357,7 +413,7 @@ function fail(reason) {
 function readStdinObject(what) {
   let payload;
   try {
-    payload = JSON.parse(readFileSync(0, "utf8"));
+    payload = JSON.parse(readFileSync2(0, "utf8"));
   } catch (e) {
     fail(`stdin is not a ${what}: ${e.message}`);
   }
@@ -377,10 +433,10 @@ function optional(what, read) {
     return void 0;
   }
 }
-var stateFile = (sessionId) => join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "tally-hub", "state", sessionId);
+var stateFile = (sessionId) => join2(process.env.XDG_CACHE_HOME || join2(homedir2(), ".cache"), "tally-hub", "state", sessionId);
 function claudeConfig() {
-  const path = join(process.env.CLAUDE_CONFIG_DIR || homedir(), ".claude.json");
-  return optional(".claude.json", () => JSON.parse(readFileSync(path, "utf8")));
+  const path = join2(process.env.CLAUDE_CONFIG_DIR || homedir2(), ".claude.json");
+  return optional(".claude.json", () => JSON.parse(readFileSync2(path, "utf8")));
 }
 function transcriptTail(path) {
   const fd = openSync(path, "r");
@@ -394,7 +450,7 @@ function transcriptTail(path) {
     closeSync(fd);
   }
 }
-var agyDbPath = (conversationId) => join(homedir(), ".gemini", "antigravity-cli", "conversations", `${conversationId}.db`);
+var agyDbPath = (conversationId) => join2(homedir2(), ".gemini", "antigravity-cli", "conversations", `${conversationId}.db`);
 function agyStartedAt(conversationId) {
   const st = statSync3(agyDbPath(conversationId));
   return st.birthtimeMs > 0 ? st.birthtime : void 0;
@@ -407,10 +463,10 @@ function runHook() {
   const id = input.session_id;
   if (typeof id !== "string" || !SAFE_ID.test(id)) fail(`hook: unusable session_id ${JSON.stringify(id)}`);
   const file = stateFile(id);
-  mkdirSync(join(file, ".."), { recursive: true });
+  mkdirSync2(join2(file, ".."), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, state);
-  renameSync(tmp, file);
+  writeFileSync2(tmp, state);
+  renameSync2(tmp, file);
 }
 function runStatusline(icons) {
   const p = readStdinObject("statusLine payload");
@@ -424,7 +480,7 @@ function runStatusline(icons) {
     git: dir === void 0 ? null : readGit(dir),
     icons,
     claudeConfig: isAgy ? void 0 : claudeConfig(),
-    state: !isAgy && sessionId ? optional("hook state", () => readFileSync(stateFile(sessionId), "utf8").trim()) : void 0,
+    state: !isAgy && sessionId ? optional("hook state", () => readFileSync2(stateFile(sessionId), "utf8").trim()) : void 0,
     agyStartedAt: isAgy && conversationId ? optional("agy conversation database", () => agyStartedAt(conversationId)) : void 0,
     agyUsage: isAgy && conversationId ? optional("agy conversation database", () => readAgyUsage(agyDbPath(conversationId))) : void 0,
     transcriptTail: !isAgy && typeof p.transcript_path === "string" ? optional("transcript", () => transcriptTail(p.transcript_path)) : void 0
@@ -433,4 +489,5 @@ function runStatusline(icons) {
 }
 var args = process.argv.slice(2);
 if (args[0] === "hook") runHook();
+else if (args[0] === "setup") runSetup(args.slice(1), fail);
 else runStatusline(!args.includes("--no-icons"));

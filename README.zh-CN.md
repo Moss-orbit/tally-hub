@@ -72,57 +72,44 @@ Tokens 206k  in 205k (99% cached)  out 1.4k • 86 tok/s
 
 ## 安装
 
-需要 Node 18 或更新版本。`dist/tally-hub.js` 是打好包的单文件，没有运行时依赖。
-
-```sh
-git clone <repo> ~/tally-hub
-```
-
-`node` 请写绝对路径：宿主启动命令时不一定加载你的 shell profile，nvm 装的 node 可能不在 `PATH` 里。
+全部功能需要 Node 22.15 及以上（Node 18 及以上也能用，只是没有 agy 的缓存率和速度）。`dist/tally-hub.js`
+是打包好的单个文件，没有运行时依赖，不需要构建。
 
 ### Claude Code
 
-`~/.claude/settings.json`：
+在 Claude Code 里执行：
 
-```json
-{
-  "statusLine": {
-    "type": "command",
-    "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js"
-  },
-  "hooks": {
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
-    "PreToolUse": [{ "matcher": "", "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
-    "PostToolUse": [{ "matcher": "", "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
-    "PostToolUseFailure": [{ "matcher": "", "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
-    "Stop": [{ "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
-    "Interrupt": [{ "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
-    "StopFailure": [{ "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }]
-  }
-}
+```
+/plugin marketplace add Moss-orbit/tally-hub
+/plugin install tally-hub@tally-hub
+/tally-hub:setup
 ```
 
-只有状态段需要这些 hooks。`Interrupt` 需要 Claude Code 2.1.335 或更新版本，`StopFailure` 需要 2.1.78 或更新版本。
-**旧版 Claude Code 请删掉它不认识的条目**：2.1.101 之前，只要有一个不认识的 hook 事件，Claude Code 就会忽略整个设置
-文件，`statusLine` 也一起失效。没有这两项的话，按 Esc、拒绝权限或遇到 API 报错后，状态可能一直停在 `Working` 或 `Tool`，
-直到下一次发送提示。会让 Claude 继续干活的 Stop hook（比如 `/goal`）在继续时不触发任何事件，所以状态会显示 `Idle`，
-直到下一次调用工具。这些 hooks 在 `$XDG_CACHE_HOME/tally-hub/state/`（默认 `~/.cache/tally-hub/state/`）下每个会话写
-一个小文件。这些事件上已经有别的 hook 的话，把 tally-hub 这一项加在旁边即可。
+插件自带状态段需要的 hooks；`/tally-hub:setup` 把 status line 指向它。setup 把 `statusLine` 写进
+`$CLAUDE_CONFIG_DIR/settings.json`（没设时写 `~/.claude/settings.json`），用运行它的那个 `node` 的绝对路径，
+写之前先备份成 `settings.json.bak-tally-hub-<时间>`，并打印被替换的 status line。写入的命令每次重绘都运行
+已安装的最新版本，所以插件升级后不用重新 setup。重复运行不会改动任何东西。
+
+hooks 需要 Claude Code 2.1.335 或更新版本（`Interrupt`；`StopFailure` 从 2.1.78 起才有）。没有它们的话，按 Esc、
+拒绝权限或遇到 API 报错后，状态可能一直停在 `Working` 或 `Tool`，直到下一次发送提示。会让 Claude 继续干活的
+Stop hook（比如 `/goal`）在继续时不触发任何事件，所以状态会显示 `Idle`，直到下一次调用工具。这些 hooks 在
+`$XDG_CACHE_HOME/tally-hub/state/`（默认 `~/.cache/tally-hub/state/`）下每个会话写一个小文件。
+
+卸载：先 `/tally-hub:setup --remove`（只有 status line 是 tally-hub 的才会删），再 `/plugin uninstall tally-hub@tally-hub`。
 
 ### agy
 
-`~/.gemini/antigravity-cli/settings.json`：
-
-```json
-{
-  "statusLine": {
-    "type": "command",
-    "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js"
-  }
-}
+```sh
+git clone https://github.com/Moss-orbit/tally-hub
+agy plugin install ./tally-hub
+node ~/.gemini/config/plugins/tally-hub/dist/tally-hub.js setup agy
 ```
 
-agy 自己会报告状态，不需要 hooks。
+`setup agy` 用同样的方式把 `statusLine` 写进 `~/.gemini/antigravity-cli/settings.json`：`node` 用绝对路径，
+先备份，打印被替换的 status line，重复运行不改动。agy 自己报告状态，不需要 hooks。在 clone 里 `git pull` 之后，
+再执行一次 `agy plugin install ./tally-hub`。
+
+卸载：先 `node ~/.gemini/config/plugins/tally-hub/dist/tally-hub.js setup agy --remove`，再 `agy plugin uninstall tally-hub`。
 
 ### 试一下
 
