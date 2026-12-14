@@ -57,12 +57,30 @@ const ours = (command: unknown) => typeof command === "string" && command.includ
 
 const stamp = () => new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").replace(".", "-").slice(0, 19);
 
+/**
+ * The file (when it exists) and the folder that takes its backup, temp file or creation must be writable;
+ * checked for every file before any is written.
+ */
 function writable(file: string, fail: Fail): void {
-  try {
-    accessSync(realpathSync(file), constants.W_OK);
-  } catch {
-    fail(`${file} is read-only; nothing was written`);
+  if (existsSync(file)) {
+    try {
+      accessSync(realpathSync(file), constants.W_OK);
+    } catch {
+      fail(`${file} is read-only; nothing was written`);
+    }
   }
+  let dir = existsSync(file) ? dirname(realpathSync(file)) : dirname(file);
+  while (!existsSync(dir)) dir = dirname(dir);
+  try {
+    accessSync(dir, constants.W_OK);
+  } catch {
+    fail(`${file} cannot be written: ${dir} is read-only; nothing was written`);
+  }
+}
+
+/** spec setup_claude / setup_windows: one settings file however it is spelt (a link, a trailing slash, case on Windows). */
+export function settingsKey(file: string, platform: string): string {
+  return platform === "win32" ? file.toLowerCase() : file;
 }
 
 /** Backs up, then writes through a symlink to its target, keeping the file's mode; a read-only file is refused. */
@@ -121,7 +139,7 @@ function planJson(host: "claude" | "agy", file: string, remove: boolean, fail: F
     const kept = typeof current === "object" && current !== null && !Array.isArray(current) ? current : {};
     settings.statusLine = { ...kept, type: "command", command };
   }
-  if (existed) writable(file, fail);
+  writable(file, fail);
   return {
     file,
     existed,
@@ -234,18 +252,16 @@ export function runSetup(args: string[], fail: Fail): void {
   // Orca rebuilds its profiles from it, and installs its own status line there the first time it has none
   const home = join(homedir(), ".claude");
   const dirs = [configDir("CLAUDE_CONFIG_DIR", home, fail), home];
-  // one folder spelt two ways (a link, a trailing slash, letter case on Windows) is one file
-  const key = (d: string) => {
-    const r = existsSync(d) ? realpathSync(d) : resolve(d);
-    return process.platform === "win32" ? r.toLowerCase() : r;
+  // one settings file spelt two ways (a linked folder or file, a trailing slash, letter case on Windows) is one file
+  const key = (f: string) => {
+    let dir = resolve(dirname(f));
+    while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
+    const real = existsSync(f) ? realpathSync(f) : join(realpathSync(dir), resolve(f).slice(dir.length));
+    return settingsKey(real, process.platform);
   };
-  const files = dirs.filter((d, i) => i === 0 || key(d) !== key(dirs[0])).map((d) => join(d, "settings.json"));
+  const files = dirs.map((d) => join(d, "settings.json")).filter((f, i, all) => i === 0 || key(f) !== key(all[0]));
   // every file is checked before any is written, so a failure leaves none half-changed
   applyPlans(files.map((f) => planJson(host, f, remove, fail)), fail);
 }
 
 
-// stub: replaced in the next commit
-export function settingsKey(file: string, _platform: string): string {
-  return file;
-}

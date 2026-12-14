@@ -1130,11 +1130,23 @@ function nodeOnPath(pathEnv, platform, isFile2) {
 var ours = (command) => typeof command === "string" && command.includes("tally-hub.js");
 var stamp2 = () => (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").replace("T", "-").replace(".", "-").slice(0, 19);
 function writable(file, fail2) {
-  try {
-    accessSync(realpathSync(file), constants.W_OK);
-  } catch {
-    fail2(`${file} is read-only; nothing was written`);
+  if (existsSync2(file)) {
+    try {
+      accessSync(realpathSync(file), constants.W_OK);
+    } catch {
+      fail2(`${file} is read-only; nothing was written`);
+    }
   }
+  let dir = existsSync2(file) ? dirname(realpathSync(file)) : dirname(file);
+  while (!existsSync2(dir)) dir = dirname(dir);
+  try {
+    accessSync(dir, constants.W_OK);
+  } catch {
+    fail2(`${file} cannot be written: ${dir} is read-only; nothing was written`);
+  }
+}
+function settingsKey(file, platform) {
+  return platform === "win32" ? file.toLowerCase() : file;
 }
 function save(file, existed, next, fail2) {
   if (!existed) {
@@ -1184,7 +1196,7 @@ function planJson(host, file, remove, fail2) {
     const kept = typeof current === "object" && current !== null && !Array.isArray(current) ? current : {};
     settings.statusLine = { ...kept, type: "command", command };
   }
-  if (existed) writable(file, fail2);
+  writable(file, fail2);
   return {
     file,
     existed,
@@ -1274,11 +1286,13 @@ function runSetup(args2, fail2) {
   }
   const home = join(homedir(), ".claude");
   const dirs = [configDir("CLAUDE_CONFIG_DIR", home, fail2), home];
-  const key = (d) => {
-    const r = existsSync2(d) ? realpathSync(d) : resolve(d);
-    return process.platform === "win32" ? r.toLowerCase() : r;
+  const key = (f) => {
+    let dir = resolve(dirname(f));
+    while (!existsSync2(dir) && dirname(dir) !== dir) dir = dirname(dir);
+    const real = existsSync2(f) ? realpathSync(f) : join(realpathSync(dir), resolve(f).slice(dir.length));
+    return settingsKey(real, process.platform);
   };
-  const files = dirs.filter((d, i) => i === 0 || key(d) !== key(dirs[0])).map((d) => join(d, "settings.json"));
+  const files = dirs.map((d) => join(d, "settings.json")).filter((f, i, all) => i === 0 || key(f) !== key(all[0]));
   applyPlans(files.map((f) => planJson(host, f, remove, fail2)), fail2);
 }
 
