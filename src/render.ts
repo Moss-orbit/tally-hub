@@ -168,7 +168,8 @@ const basename = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).po
 
 function tokens(n: number): string {
   if (Math.round(n / 1e3) >= 1e3) return `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M`;
-  if (Math.round(n) >= 1e3) return `${Math.round(n / 1e3)}k`;
+  if (Math.round(n / 100) >= 100) return `${Math.round(n / 1e3)}k`;
+  if (Math.round(n) >= 1e3) return `${(n / 1e3).toFixed(1).replace(/\.0$/, "")}k`;
   return String(Math.round(n));
 }
 
@@ -229,7 +230,7 @@ export function render(payload: unknown, env: Env): string {
   const perf: string[] = [];
   if (hud.tokens) {
     const { input, output, cachedPct } = hud.tokens;
-    const cached = cachedPct === undefined ? "" : ` (${pct(cachedPct)} cached)`;
+    const cached = cachedPct === undefined ? "" : ` (${Math.floor(cachedPct)}% cached)`; // 99.99% is not "100%"
     perf.push(`Tokens ${tokens(input + output)} [in ${tokens(input)}${cached} · out ${tokens(output)}]`);
   }
   if (hud.timing) {

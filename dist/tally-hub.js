@@ -162,7 +162,8 @@ function agyTokens(p) {
 var basename = (path) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
 function tokens(n) {
   if (Math.round(n / 1e3) >= 1e3) return `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M`;
-  if (Math.round(n) >= 1e3) return `${Math.round(n / 1e3)}k`;
+  if (Math.round(n / 100) >= 100) return `${Math.round(n / 1e3)}k`;
+  if (Math.round(n) >= 1e3) return `${(n / 1e3).toFixed(1).replace(/\.0$/, "")}k`;
   return String(Math.round(n));
 }
 function bar(pct2) {
@@ -214,7 +215,7 @@ function render(payload, env) {
   const perf = [];
   if (hud.tokens) {
     const { input, output, cachedPct } = hud.tokens;
-    const cached = cachedPct === void 0 ? "" : ` (${pct(cachedPct)} cached)`;
+    const cached = cachedPct === void 0 ? "" : ` (${Math.floor(cachedPct)}% cached)`;
     perf.push(`Tokens ${tokens(input + output)} [in ${tokens(input)}${cached} \xB7 out ${tokens(output)}]`);
   }
   if (hud.timing) {
