@@ -75,7 +75,8 @@ function tokens(n: number): string {
 
 function bar(pct: number): string {
   const filled = Math.max(0, Math.min(10, Math.round(pct / 10)));
-  return "█".repeat(filled) + "░".repeat(10 - filled);
+  const color = pct >= 90 ? 31 : pct >= 70 ? 33 : 32; // red / yellow / green
+  return `\x1b[${color}m${"█".repeat(filled)}${"░".repeat(10 - filled)}\x1b[0m`;
 }
 
 function countdown(resetAt: Date, now: Date): string | undefined {
