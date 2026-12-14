@@ -26,3 +26,37 @@ test("cc_full: Claude Code payload renders identity and usage lines", () => {
       "Context █░░░░░░░░░ 12% (24k/200k) │ Usage ████████░░ 82% (↻ 1h 52m) | █░░░░░░░░░ 13% (↻ 4d 21h)",
   );
 });
+
+const iso = (sec: number) => new Date((nowSec + sec) * 1000).toISOString();
+const agyPayload = (model: string) => ({
+  product: "antigravity",
+  model: { id: model, display_name: model },
+  workspace: { current_dir: "/Users/x/proj/agy-hud", project_dir: "/Users/x/proj/agy-hud" },
+  context_window: { used_percentage: 12.39, context_window_size: 1048576 },
+  plan_tier: "Google AI Pro",
+  agent_state: "idle",
+  quota: {
+    "gemini-5h": { remaining_fraction: 0.18, reset_time: iso(1 * 3600 + 52 * 60) },
+    "gemini-weekly": { remaining_fraction: 0.87, reset_time: iso(4 * 86400 + 21 * 3600) },
+    "3p-5h": { remaining_fraction: 1, reset_time: iso(5 * 3600) },
+    "3p-weekly": { remaining_fraction: 0.5, reset_time: iso(2 * 86400) },
+  },
+});
+
+test("agy_full: agy payload adds plan and state, quota shown as used percent", () => {
+  const out = plain(render(agyPayload("Gemini 3.5 Flash (High)"), { now: NOW, git: { branch: "main", dirty: false } }));
+  assert.equal(
+    out,
+    "3.5 Flash High | Pro │ agy-hud │ main │ Idle\n" +
+      "Context █░░░░░░░░░ 12% (130k/1M) │ Usage ████████░░ 82% (↻ 1h 52m) | █░░░░░░░░░ 13% (↻ 4d 21h)",
+  );
+});
+
+test("agy_bucket: a non-Gemini model reads the 3p quota buckets", () => {
+  const out = plain(render(agyPayload("Claude Sonnet 4.6 (Thinking)"), { now: NOW, git: null }));
+  assert.equal(
+    out,
+    "Sonnet 4.6 Thinking | Pro │ agy-hud │ Idle\n" +
+      "Context █░░░░░░░░░ 12% (130k/1M) │ Usage ░░░░░░░░░░ 0% (↻ 5h 0m) | █████░░░░░ 50% (↻ 2d 0h)",
+  );
+});
