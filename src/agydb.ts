@@ -2,8 +2,7 @@ import { createRequire } from "node:module";
 import { existsSync, statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-/** The newest agy request that produced output, from the conversation's `gen_metadata` table. */
-export type AgyUsage = { input: number; output: number; cacheRead: number; genSec?: number };
+import type { AgyUsage } from "./render.ts";
 
 /**
  * spec agy_tokens / agy_speed. Rows are undocumented protobuf; field numbers as agy-hud decodes them:
@@ -38,8 +37,11 @@ export function readAgyUsage(
     }
     return undefined;
   } finally {
-    beforeClose();
-    db.close();
+    try {
+      beforeClose();
+    } finally {
+      db.close(); // closed even when the test seam throws
+    }
     // An immutable read assumes nothing writes the file; if agy did meanwhile, the rows may be torn.
     if (!live && stamp(dbPath) !== before) throw new Error("gen_metadata changed while it was read");
   }
@@ -63,10 +65,12 @@ export function withoutSqliteWarning<T>(load: () => T): T {
   }
 }
 
+const unreadable = (idx: unknown) => new Error(`unreadable gen_metadata row ${idx}`);
+
 type Field = { f: number; varint?: number; bytes?: Uint8Array };
 
 function fields(b: Uint8Array, idx: unknown): Field[] {
-  const bad = () => new Error(`unreadable gen_metadata row ${idx}`);
+  const bad = () => unreadable(idx);
   const out: Field[] = [];
   let i = 0;
   const varint = () => {
@@ -99,7 +103,7 @@ function fields(b: Uint8Array, idx: unknown): Field[] {
 }
 
 function decodeRow(data: unknown, idx: unknown): AgyUsage {
-  if (!(data instanceof Uint8Array)) throw new Error(`unreadable gen_metadata row ${idx}`);
+  if (!(data instanceof Uint8Array)) throw unreadable(idx);
   const msg = (b: Uint8Array | undefined) => (b === undefined ? [] : fields(b, idx));
   const top = msg(data).find((x) => x.f === 1)?.bytes;
   const inner = msg(top);
@@ -107,7 +111,7 @@ function decodeRow(data: unknown, idx: unknown): AgyUsage {
   const n = (list: Field[], f: number) => list.find((x) => x.f === f)?.varint ?? 0; // proto3 leaves zeros out
   const gen = inner.find((x) => x.f === 12)?.bytes;
   const g = msg(gen);
-  if (n(g, 2) >= 1e9) throw new Error(`unreadable gen_metadata row ${idx}`); // a Duration's nanos stay under a second
+  if (n(g, 2) >= 1e9) throw unreadable(idx); // a Duration's nanos stay under a second
   return {
     input: n(usage, 2),
     output: n(usage, 3),

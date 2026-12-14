@@ -89,7 +89,7 @@ function claudeTokens(p) {
   if (fresh === void 0 || created === void 0 || read === void 0 || output === void 0) return void 0;
   const input = fresh + created + read;
   if (input + output === 0) return void 0;
-  return { input, output, cachedPct: input > 0 ? read / input * 100 : void 0 };
+  return { input, output, cachedPct: cachedPct(read, input) };
 }
 function transcriptSpeed(tail) {
   if (!tail) return void 0;
@@ -112,7 +112,7 @@ function transcriptSpeed(tail) {
   const spanSec = (Date.parse(last.timestamp) - t0) / 1e3;
   if (!(Date.parse(entries[first].timestamp) >= t0)) return void 0;
   const output = num(last.message?.usage?.output_tokens);
-  return output !== void 0 && spanSec >= 0.5 ? output / spanSec : void 0;
+  return speed(output, spanSec);
 }
 function fromClaude(p, env) {
   const ccWindow = (w) => {
@@ -155,7 +155,7 @@ function fromAgy(p, env) {
     durationSec: env.agyStartedAt && (env.now.getTime() - env.agyStartedAt.getTime()) / 1e3,
     // spec agy_tokens / agy_speed: the database's newest request when there is one, else the payload totals
     tokens: env.agyUsage ? agyRequestTokens(env.agyUsage) : agyTokens(p),
-    tokPerSec: env.agyUsage?.genSec !== void 0 && env.agyUsage.genSec >= 0.5 ? env.agyUsage.output / env.agyUsage.genSec : void 0,
+    tokPerSec: speed(env.agyUsage?.output, env.agyUsage?.genSec),
     context: contextOf(p),
     fiveHour: agyWindow(p.quota?.[`${family}-5h`]),
     weekly: agyWindow(p.quota?.[`${family}-weekly`])
@@ -163,13 +163,15 @@ function fromAgy(p, env) {
 }
 function agyRequestTokens(u) {
   const input = u.input + u.cacheRead;
-  return { input, output: u.output, cachedPct: input > 0 ? u.cacheRead / input * 100 : void 0 };
+  return { input, output: u.output, cachedPct: cachedPct(u.cacheRead, input) };
 }
 function agyTokens(p) {
   const input = num(p.context_window?.total_input_tokens);
   const output = num(p.context_window?.total_output_tokens);
   return input === void 0 || output === void 0 ? void 0 : { input, output };
 }
+var cachedPct = (read, input) => input > 0 ? read / input * 100 : void 0;
+var speed = (output, sec) => output !== void 0 && sec !== void 0 && sec >= 0.5 ? output / sec : void 0;
 var basename = (path) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
 function tokens(n) {
   if (Math.round(n / 1e3) >= 1e3) return `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M`;
@@ -230,8 +232,8 @@ function render(payload, env) {
   if (hud.weekly) usage.push(windowText(env.icons ? ICON.weekly : "Weekly", hud.weekly, env.now));
   const perf = [];
   if (hud.tokens) {
-    const { input, output, cachedPct } = hud.tokens;
-    const cached = cachedPct === void 0 ? "" : ` (${Math.floor(cachedPct)}% cached)`;
+    const { input, output, cachedPct: cachedPct2 } = hud.tokens;
+    const cached = cachedPct2 === void 0 ? "" : ` (${Math.floor(cachedPct2)}% cached)`;
     perf.push(paint(LINE23, `Tokens ${tokens(input + output)}  in ${tokens(input)}${cached}  out ${tokens(output)}`));
   }
   if (hud.tokPerSec !== void 0) perf.push(paint(LINE23, `${Math.round(hud.tokPerSec)} tok/s`));
@@ -259,8 +261,11 @@ function readAgyUsage(dbPath, beforeClose = () => {
     }
     return void 0;
   } finally {
-    beforeClose();
-    db.close();
+    try {
+      beforeClose();
+    } finally {
+      db.close();
+    }
     if (!live && stamp(dbPath) !== before) throw new Error("gen_metadata changed while it was read");
   }
 }
@@ -279,8 +284,9 @@ function withoutSqliteWarning(load) {
     process.emitWarning = emit;
   }
 }
+var unreadable = (idx) => new Error(`unreadable gen_metadata row ${idx}`);
 function fields(b, idx) {
-  const bad = () => new Error(`unreadable gen_metadata row ${idx}`);
+  const bad = () => unreadable(idx);
   const out = [];
   let i = 0;
   const varint = () => {
@@ -312,7 +318,7 @@ function fields(b, idx) {
   return out;
 }
 function decodeRow(data, idx) {
-  if (!(data instanceof Uint8Array)) throw new Error(`unreadable gen_metadata row ${idx}`);
+  if (!(data instanceof Uint8Array)) throw unreadable(idx);
   const msg = (b) => b === void 0 ? [] : fields(b, idx);
   const top = msg(data).find((x) => x.f === 1)?.bytes;
   const inner = msg(top);
@@ -320,7 +326,7 @@ function decodeRow(data, idx) {
   const n = (list, f) => list.find((x) => x.f === f)?.varint ?? 0;
   const gen = inner.find((x) => x.f === 12)?.bytes;
   const g = msg(gen);
-  if (n(g, 2) >= 1e9) throw new Error(`unreadable gen_metadata row ${idx}`);
+  if (n(g, 2) >= 1e9) throw unreadable(idx);
   return {
     input: n(usage, 2),
     output: n(usage, 3),

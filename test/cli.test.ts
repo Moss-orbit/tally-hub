@@ -295,7 +295,7 @@ const genRaw = (usage: number[], gen: number[]) =>
 const genRow = (input: number, output: number, cacheRead: number, genSec: number) =>
   genRaw([...field(2, input), ...field(3, output), ...field(5, cacheRead)],
     [...field(1, Math.floor(genSec)), ...field(2, Math.round((genSec % 1) * 1e9))]);
-const agyDb = (home: string, id: string, rows: Uint8Array[]) => {
+const agyDb = (home: string, id: string, rows: (Uint8Array | string)[]) => {
   const conv = join(home, ".gemini", "antigravity-cli", "conversations");
   mkdirSync(conv, { recursive: true });
   const db = new DatabaseSync(join(conv, `${id}.db`));
@@ -386,18 +386,13 @@ test("agy_side_file: counts past 2^53 and nanos of a second or more are undecoda
 test("agy_side_file: truncated fixed fields, unknown wire types and non-blob data are undecodable", () => {
   const env = sandbox();
   const usage = [...field(2, 100), ...field(3, 50)];
-  const cases: [string, (Uint8Array | string | null)[]][] = [
+  const cases: [string, (Uint8Array | string)[]][] = [
     ["t1", [Uint8Array.from([...genRaw(usage, field(2, 600_000_000)), 9, 1, 2])]], // fixed64 with 2 of its 8 bytes
     ["t2", [Uint8Array.from([...genRaw(usage, field(2, 600_000_000)), 3 * 8 + 3])]], // wire type 3 (a group start)
     ["t3", ["not a blob"]],
   ];
   for (const [id, rows] of cases) {
-    const conv = join(env.HOME!, ".gemini", "antigravity-cli", "conversations");
-    mkdirSync(conv, { recursive: true });
-    const db = new DatabaseSync(join(conv, `${id}.db`));
-    db.exec("CREATE TABLE gen_metadata (idx integer PRIMARY KEY, data blob)");
-    rows.forEach((data, idx) => db.prepare("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)").run(idx, data));
-    db.close();
+    agyDb(env.HOME!, id, rows);
     const r = agyRun(env, id);
     assert.equal(lastLine(r.stdout), "Tokens 130k  in 125k  out 5k", id);
     assert.match(r.stderr, /agy conversation database.*gen_metadata row 0/, id);

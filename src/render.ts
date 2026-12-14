@@ -1,6 +1,6 @@
-import type { AgyUsage } from "./agydb.ts";
-
 export type Git = { branch: string; dirty: boolean } | null;
+/** The newest agy request that produced output, from the conversation's `gen_metadata` table. */
+export type AgyUsage = { input: number; output: number; cacheRead: number; genSec?: number };
 export type Env = {
   now: Date;
   git: Git;
@@ -85,7 +85,7 @@ function claudeTokens(p: Json): Hud["tokens"] {
   if (fresh === undefined || created === undefined || read === undefined || output === undefined) return undefined;
   const input = fresh + created + read;
   if (input + output === 0) return undefined; // all zeros right after /compact: the docs say treat as empty
-  return { input, output, cachedPct: input > 0 ? (read / input) * 100 : undefined };
+  return { input, output, cachedPct: cachedPct(read, input) };
 }
 
 /**
@@ -116,7 +116,7 @@ function transcriptSpeed(tail: string | undefined): number | undefined {
   const spanSec = (Date.parse(last.timestamp) - t0) / 1000;
   if (!(Date.parse(entries[first].timestamp) >= t0)) return undefined; // unparseable or out-of-order stamps
   const output = num(last.message?.usage?.output_tokens);
-  return output !== undefined && spanSec >= 0.5 ? output / spanSec : undefined;
+  return speed(output, spanSec);
 }
 
 function fromClaude(p: Json, env: Env): Hud {
@@ -162,7 +162,7 @@ function fromAgy(p: Json, env: Env): Hud {
     durationSec: env.agyStartedAt && (env.now.getTime() - env.agyStartedAt.getTime()) / 1000,
     // spec agy_tokens / agy_speed: the database's newest request when there is one, else the payload totals
     tokens: env.agyUsage ? agyRequestTokens(env.agyUsage) : agyTokens(p),
-    tokPerSec: env.agyUsage?.genSec !== undefined && env.agyUsage.genSec >= 0.5 ? env.agyUsage.output / env.agyUsage.genSec : undefined,
+    tokPerSec: speed(env.agyUsage?.output, env.agyUsage?.genSec),
     context: contextOf(p),
     fiveHour: agyWindow(p.quota?.[`${family}-5h`]),
     weekly: agyWindow(p.quota?.[`${family}-weekly`]),
@@ -171,7 +171,7 @@ function fromAgy(p: Json, env: Env): Hud {
 
 function agyRequestTokens(u: AgyUsage): Hud["tokens"] {
   const input = u.input + u.cacheRead;
-  return { input, output: u.output, cachedPct: input > 0 ? (u.cacheRead / input) * 100 : undefined };
+  return { input, output: u.output, cachedPct: cachedPct(u.cacheRead, input) };
 }
 
 function agyTokens(p: Json): Hud["tokens"] {
@@ -179,6 +179,11 @@ function agyTokens(p: Json): Hud["tokens"] {
   const output = num(p.context_window?.total_output_tokens);
   return input === undefined || output === undefined ? undefined : { input, output };
 }
+
+const cachedPct = (read: number, input: number) => (input > 0 ? (read / input) * 100 : undefined);
+/** Output speed; a span under 0.5 s is too short to time. */
+const speed = (output: number | undefined, sec: number | undefined) =>
+  output !== undefined && sec !== undefined && sec >= 0.5 ? output / sec : undefined;
 
 const basename = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
 
