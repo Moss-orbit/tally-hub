@@ -4,6 +4,8 @@ export type Env = { now: Date; git: Git };
 type Window = { usedPct: number; resetAt?: Date };
 type Hud = {
   model?: string;
+  plan?: string;
+  state?: string;
   dir?: string;
   cost?: number;
   context?: { usedPct: number; size?: number };
@@ -32,6 +34,30 @@ function fromClaude(p: Json): Hud {
     weekly: ccWindow(p.rate_limits?.seven_day),
   };
 }
+
+function fromAgy(p: Json): Hud {
+  const model = str(p.model?.display_name);
+  const family = model && /^gemini/i.test(model) ? "gemini" : "3p";
+  const agyWindow = (w: Json): Window | undefined => {
+    const left = num(w?.remaining_fraction);
+    if (left === undefined) return undefined;
+    const reset = str(w?.reset_time);
+    return { usedPct: (1 - left) * 100, resetAt: reset === undefined ? undefined : new Date(reset) };
+  };
+  const state = str(p.agent_state);
+  return {
+    model,
+    plan: str(p.plan_tier)?.replace(/^Google AI /, ""),
+    state: state && state[0].toUpperCase() + state.slice(1),
+    dir: str(p.workspace?.current_dir) ?? str(p.cwd),
+    context: contextOf(p),
+    fiveHour: agyWindow(p.quota?.[`${family}-5h`]),
+    weekly: agyWindow(p.quota?.[`${family}-weekly`]),
+  };
+}
+
+// "Gemini 3.5 Flash (High)" -> "3.5 Flash High"
+const shortModel = (name: string) => name.replace(/^(Gemini|Claude) /, "").replace(/\((.*)\)/, "$1");
 
 function contextOf(p: Json): Hud["context"] {
   const usedPct = num(p.context_window?.used_percentage);
@@ -71,12 +97,15 @@ function windowText(w: Window, now: Date): string {
 }
 
 export function render(payload: unknown, env: Env): string {
-  const hud = fromClaude(payload as Json);
+  const p = payload as Json;
+  const hud = p.product === "antigravity" ? fromAgy(p) : fromClaude(p);
 
   const identity: string[] = [];
-  if (hud.model) identity.push(hud.model);
+  const head = [hud.model && shortModel(hud.model), hud.plan].filter(Boolean).join(" | ");
+  if (head) identity.push(head);
   if (hud.dir) identity.push(basename(hud.dir));
   if (env.git) identity.push(env.git.branch + (env.git.dirty ? "*" : ""));
+  if (hud.state) identity.push(hud.state);
   if (hud.cost !== undefined) identity.push(`$${hud.cost.toFixed(2)}`);
 
   const usage: string[] = [];
