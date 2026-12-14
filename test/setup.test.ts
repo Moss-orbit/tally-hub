@@ -414,6 +414,7 @@ test("setup_codex: a list with an inline table, or one that joins to tally-hub's
   const lookalike = `[tui]\nstatus_line = [${JSON.stringify(`${items[0]}\n${items[1]}`)}, ${items.slice(2).map((i) => `"${i}"`).join(", ")}]\n`;
   writeFileSync(file, lookalike);
   const removed = setup(env, ["codex", "--remove"]);
+  assert.equal(removed.status, 0, removed.stderr);
   assert.match(removed.stdout, /not tally-hub's/);
   assert.equal(readFileSync(file, "utf8"), lookalike);
 });

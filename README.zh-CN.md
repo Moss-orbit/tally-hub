@@ -124,7 +124,7 @@ node ~/.gemini/config/plugins/tally-hub/dist/tally-hub.js setup codex   # 也可
 它把 `status_line` 写进 `$CODEX_HOME/config.toml`（没设时写 `~/.codex/config.toml`）的 `[tui]` 表里，没有这张表就加上，
 其他行一个不动；备份、打印和重复运行的规则和另外两个一样。`tui` 写成内联表（`tui = { … }`）或点号键
 （`tui.status_line = …`）时拒绝修改。这些条目由 Codex 自己画，样式、颜色和进度条都是 Codex 的，不是 tally-hub 的；
-Codex 没有套餐和时长条目。每次修改都会用 TOML 解析器（打包进 dist 的 smol-toml，见 THIRD_PARTY_NOTICES.md）检查：
+Codex 没有套餐和时长条目，费用条目也只在企业工作区才显示。每次修改都会用 TOML 解析器（打包进 dist 的 smol-toml，见 THIRD_PARTY_NOTICES.md）检查：
 改完的文件必须能解析，并且只有 `tui.status_line` 不同，否则什么都不写。`setup codex --remove` 只在内容和 tally-hub 那组完全一样时才删掉这一行。
 
 ### 试一下

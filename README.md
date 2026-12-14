@@ -137,7 +137,7 @@ node ~/.gemini/config/plugins/tally-hub/dist/tally-hub.js setup codex   # or any
 It writes `status_line` into the `[tui]` table of `$CODEX_HOME/config.toml` (else `~/.codex/config.toml`),
 adding the table when there is none and changing no other line, with the same backup, printout and rerun
 rules. A `tui` written inline (`tui = { … }`) or dotted (`tui.status_line = …`) is refused. Codex draws these
-items itself, so the look, colours and bars are Codex's, not tally-hub's; Codex has no plan or duration item.
+items itself, so the look, colours and bars are Codex's, not tally-hub's; Codex has no plan or duration item, and shows the cost item only in enterprise workspaces.
 Each edit is checked with a TOML parser (smol-toml, bundled; see THIRD_PARTY_NOTICES.md): the edited file must
 parse and differ only in `tui.status_line`, otherwise nothing is written.
 `setup codex --remove` takes the line out only when it is exactly tally-hub's list.
