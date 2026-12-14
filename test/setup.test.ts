@@ -418,3 +418,11 @@ test("setup_codex: a list with an inline table, or one that joins to tally-hub's
   assert.match(removed.stdout, /not tally-hub's/);
   assert.equal(readFileSync(file, "utf8"), lookalike);
 });
+
+test("cc_hooks: the setup command is Claude Code's alone, so agy installs no setup skill", () => {
+  const root = join(import.meta.dirname, "..");
+  assert.equal(existsSync(join(root, "commands")), false); // agy turns a plugin's commands/ into skills
+  const commands: string[] = json(join(root, ".claude-plugin", "plugin.json")).commands;
+  assert.deepEqual(commands, ["./claude/commands/setup.md"]);
+  for (const c of commands) assert.match(readFileSync(join(root, c), "utf8"), /setup claude \$ARGUMENTS/);
+});
