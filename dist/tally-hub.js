@@ -357,7 +357,7 @@ function statusLineCommand(host) {
   const node = process.execPath;
   const cached = host === "claude" ? bundle.match(/^(.*\/plugins\/cache\/[^/]+\/[^/]+)\/[^/]+\/dist\/tally-hub\.js$/) : null;
   if (!cached) return `${sh(node)} ${sh(bundle)}`;
-  return `d=$(printf '%s\\n' ${sh(cached[1])}/*/ | sort -V | tail -1); [ -f "\${d}dist/tally-hub.js" ] && exec ${sh(node)} "\${d}dist/tally-hub.js"`;
+  return `d=$(printf '%s\\n' ${sh(cached[1])}/*/ | sort -V | tail -1); exec ${sh(node)} "\${d}dist/tally-hub.js"`;
 }
 var ours = (command) => typeof command === "string" && command.includes("tally-hub.js");
 var stamp2 = () => (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").replace("T", "-").replace(".", "-").slice(0, 19);

@@ -25,7 +25,8 @@ const sh = (s: string) => (/^[\w./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''
  * The statusLine command for Claude Code or agy; both run it through a shell. Run from Claude Code's plugin
  * cache (<cache>/<marketplace>/<plugin>/<version>/dist/tally-hub.js), it picks the newest installed version at
  * every redraw, so a plugin update needs no new setup, and fails when none is left; run from anywhere else,
- * it runs this bundle. The folders are listed by the shell's glob, not ls, so ls colour settings cannot leak in.
+ * it runs this bundle. The folders are listed by the shell's glob, not ls, so ls colour settings cannot leak in;
+ * with no version left the glob stays literal, so node fails on that path rather than on one in the cwd.
  */
 function statusLineCommand(host: "claude" | "agy"): string {
   const bundle = fileURLToPath(import.meta.url);
@@ -34,7 +35,7 @@ function statusLineCommand(host: "claude" | "agy"): string {
   if (!cached) return `${sh(node)} ${sh(bundle)}`;
   return (
     `d=$(printf '%s\\n' ${sh(cached[1])}/*/ | sort -V | tail -1); ` +
-    `[ -f "\${d}dist/tally-hub.js" ] && exec ${sh(node)} "\${d}dist/tally-hub.js"`
+    `exec ${sh(node)} "\${d}dist/tally-hub.js"`
   );
 }
 
