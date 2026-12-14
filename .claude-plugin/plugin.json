@@ -1,9 +1,14 @@
 {
   "name": "tally-hub",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Three-line status-line HUD for Claude Code and Antigravity CLI: model, plan, directory, git branch, state, cost, duration, context and quota bars, tokens and speed.",
-  "author": { "name": "Moss-orbit" },
+  "author": {
+    "name": "Moss-orbit"
+  },
   "homepage": "https://github.com/Moss-orbit/tally-hub",
   "repository": "https://github.com/Moss-orbit/tally-hub",
-  "license": "MIT"
+  "license": "MIT",
+  "commands": [
+    "./claude/commands/setup.md"
+  ]
 }
