@@ -32,16 +32,16 @@ test("no_git: a directory outside git renders without a branch", () => {
   const dir = tmp();
   const r = run(payload(dir));
   assert.equal(r.status, 0);
-  assert.equal(plain(r.stdout).trim(), `Opus 4.5 │ ${basename(dir)}`);
+  assert.equal(plain(r.stdout).trim(), `Opus 4.5 • ${basename(dir)}`);
   assert.equal(r.stderr, ""); // side_files: missing optional files are silent
 });
 
 test("dirty: the branch comes from the workspace dir, untracked files mark it dirty", () => {
   const dir = tmp();
   execFileSync("git", ["init", "-q", "-b", "feat"], { cwd: dir });
-  assert.equal(plain(run(payload(dir)).stdout).trim(), `Opus 4.5 │ ${basename(dir)} │ feat`);
+  assert.equal(plain(run(payload(dir)).stdout).trim(), `Opus 4.5 • ${basename(dir)} • feat`);
   writeFileSync(join(dir, "x.txt"), "x");
-  assert.equal(plain(run(payload(dir)).stdout).trim(), `Opus 4.5 │ ${basename(dir)} │ feat*`);
+  assert.equal(plain(run(payload(dir)).stdout).trim(), `Opus 4.5 • ${basename(dir)} • feat*`);
 });
 
 test("no_git: a git that hangs is cut off and the branch is omitted", () => {
@@ -52,7 +52,7 @@ test("no_git: a git that hangs is cut off and the branch is omitted", () => {
   const started = Date.now();
   const r = run(payload(dir), { ...sandbox(), PATH: `${fakeBin}:${process.env.PATH}` });
   const elapsed = Date.now() - started;
-  assert.equal(plain(r.stdout).trim(), `Opus 4.5 │ ${basename(dir)}`);
+  assert.equal(plain(r.stdout).trim(), `Opus 4.5 • ${basename(dir)}`);
   assert.ok(elapsed < 800, `took ${elapsed}ms`);
 });
 
@@ -70,8 +70,8 @@ const gitIn = (dir: string, ...args: string[]) =>
 
 test("icons: the CLI prints icons by default and none with --no-icons", () => {
   const dir = tmp();
-  assert.equal(plain(run(payload(dir), sandbox(), []).stdout).trim(), `\uF4BC Opus 4.5 │ \uF07B ${basename(dir)}`);
-  assert.equal(plain(run(payload(dir), sandbox(), ["--no-icons"]).stdout).trim(), `Opus 4.5 │ ${basename(dir)}`);
+  assert.equal(plain(run(payload(dir), sandbox(), []).stdout).trim(), `\uF4BC Opus 4.5 • \uF07B ${basename(dir)}`);
+  assert.equal(plain(run(payload(dir), sandbox(), ["--no-icons"]).stdout).trim(), `Opus 4.5 • ${basename(dir)}`);
 });
 
 test("git_safety: status takes no optional locks, so the index is never rewritten", () => {
@@ -84,7 +84,7 @@ test("git_safety: status takes no optional locks, so the index is never rewritte
   utimesSync(join(dir, ".git", "index"), past, past);
   writeFileSync(join(dir, "a.txt"), "a"); // same content, newer mtime: a locking status would refresh the index
   const before = statSync(join(dir, ".git", "index")).mtimeMs;
-  assert.equal(plain(run(payload(dir)).stdout).trim(), `Opus 4.5 │ ${basename(dir)} │ main`);
+  assert.equal(plain(run(payload(dir)).stdout).trim(), `Opus 4.5 • ${basename(dir)} • main`);
   assert.equal(statSync(join(dir, ".git", "index")).mtimeMs, before);
 });
 
@@ -93,7 +93,7 @@ test("no_git: a git that ignores SIGTERM is still cut off at the cap", () => {
   const started = Date.now();
   const r = run(payload(dir), fakeGit('trap "" TERM\nexec sleep 5'));
   const elapsed = Date.now() - started;
-  assert.equal(plain(r.stdout).trim(), `Opus 4.5 │ ${basename(dir)}`);
+  assert.equal(plain(r.stdout).trim(), `Opus 4.5 • ${basename(dir)}`);
   assert.ok(elapsed < 800, `took ${elapsed}ms`);
 });
 
@@ -103,14 +103,14 @@ test("git_safety: output over 1 MiB still yields the branch", () => {
   writeFileSync(big, "# branch.head big\n" + "x".repeat(2_000_000) + "\n");
   const env = fakeGit(`exec cat '${big}'`);
   warm(env);
-  assert.equal(plain(run(payload(dir), env).stdout).trim(), `Opus 4.5 │ ${basename(dir)} │ big*`);
+  assert.equal(plain(run(payload(dir), env).stdout).trim(), `Opus 4.5 • ${basename(dir)} • big*`);
 });
 
 test("no_git: git missing from PATH omits the branch", () => {
   const dir = tmp();
   const r = run(payload(dir), { ...sandbox(), PATH: tmp() });
   assert.equal(r.status, 0);
-  assert.equal(plain(r.stdout).trim(), `Opus 4.5 │ ${basename(dir)}`);
+  assert.equal(plain(r.stdout).trim(), `Opus 4.5 • ${basename(dir)}`);
 });
 
 test("git_safety: an unexpected git failure surfaces instead of hiding the branch", () => {
@@ -132,14 +132,14 @@ test("dirty: a clean clone with an upstream shows no *", () => {
   const parent = tmp();
   gitIn(parent, "clone", "-q", origin, "clone");
   const dir = join(parent, "clone");
-  assert.equal(plain(run(payload(dir)).stdout).trim(), `Opus 4.5 │ clone │ main`);
+  assert.equal(plain(run(payload(dir)).stdout).trim(), `Opus 4.5 • clone • main`);
 });
 
 test("no_git: git runs in the payload's directory, never the host's", () => {
   const repo = tmp();
   gitIn(repo, "init", "-q", "-b", "fromcwd");
   const onlyCwd = JSON.stringify({ model: { display_name: "Opus 4.5" }, cwd: repo });
-  assert.equal(plain(run(onlyCwd).stdout).trim(), `Opus 4.5 │ ${basename(repo)} │ fromcwd`);
+  assert.equal(plain(run(onlyCwd).stdout).trim(), `Opus 4.5 • ${basename(repo)} • fromcwd`);
   const noDir = JSON.stringify({ model: { display_name: "Opus 4.5" } });
   assert.equal(plain(run(noDir, sandbox(), ["--no-icons"], repo).stdout).trim(), "Opus 4.5");
 });
@@ -152,19 +152,19 @@ test("cc_state: the hook writes the session's state and the status line shows it
   assert.equal(line(), "app");
   for (const [event, state] of [["UserPromptSubmit", "Working"], ["PreToolUse", "Tool"], ["PostToolUse", "Working"], ["Stop", "Idle"]]) {
     assert.equal(hook(event).status, 0);
-    assert.equal(line(), `app │ ${state}`);
+    assert.equal(line(), `app • ${state}`);
   }
   assert.equal(hook("Notification").status, 0);
   assert.equal(hook("constructor").status, 0); // an inherited key is not an event either
-  assert.equal(line(), "app │ Idle");
+  assert.equal(line(), "app • Idle");
   for (const [event, state] of [["UserPromptSubmit", "Working"], ["Interrupt", "Idle"], ["PreToolUse", "Tool"], ["PostToolUseFailure", "Working"], ["StopFailure", "Idle"]]) {
     assert.equal(hook(event).status, 0);
-    assert.equal(line(), `app │ ${state}`, event);
+    assert.equal(line(), `app • ${state}`, event);
   }
   hook("UserPromptSubmit");
   const notAName = spawnSync(process.execPath, [BIN, "hook"], { input: JSON.stringify({ session_id: "abc-123", hook_event_name: ["Stop"] }), env });
   assert.equal(notAName.status, 0);
-  assert.equal(line(), "app │ Working"); // only a string names an event
+  assert.equal(line(), "app • Working"); // only a string names an event
   const bad = hook("Stop", "../escape");
   assert.equal(bad.status, 1);
   assert.equal(existsSync(join(env.HOME!, ".cache", "tally-hub", "escape")), false);
@@ -174,10 +174,10 @@ test("cc_plan: read from .claude.json in HOME or CLAUDE_CONFIG_DIR; a half-writt
   const env = sandbox();
   const p = JSON.stringify({ model: { display_name: "Opus 4.5" } });
   writeFileSync(join(env.HOME!, ".claude.json"), JSON.stringify({ oauthAccount: { organizationType: "claude_max", userRateLimitTier: "default_claude_max_5x" } }));
-  assert.equal(plain(run(p, env).stdout).trim(), "Opus 4.5 | Max 5x");
+  assert.equal(plain(run(p, env).stdout).trim(), "Opus 4.5  Max 5x");
   const configDir = tmp();
   writeFileSync(join(configDir, ".claude.json"), JSON.stringify({ oauthAccount: { organizationType: "claude_pro" } }));
-  assert.equal(plain(run(p, { ...env, CLAUDE_CONFIG_DIR: configDir }).stdout).trim(), "Opus 4.5 | Pro");
+  assert.equal(plain(run(p, { ...env, CLAUDE_CONFIG_DIR: configDir }).stdout).trim(), "Opus 4.5  Pro");
   writeFileSync(join(env.HOME!, ".claude.json"), '{"oauthAccount": {"userRateLim');
   const r = run(p, env);
   assert.equal(r.status, 0);
@@ -232,7 +232,7 @@ test("git_safety: a git killed by a signal omits the branch", () => {
   warm(env);
   const r = run(payload(dir), env);
   assert.equal(r.status, 0);
-  assert.equal(plain(r.stdout).trim(), `Opus 4.5 │ ${basename(dir)}`);
+  assert.equal(plain(r.stdout).trim(), `Opus 4.5 • ${basename(dir)}`);
 });
 
 test("side_files: unreadable or corrupt optional files drop their segment and say why on stderr", () => {
@@ -243,7 +243,7 @@ test("side_files: unreadable or corrupt optional files drop their segment and sa
   const p = JSON.stringify({ model: { display_name: "Opus 4.5" }, transcript_path: dir, cost: { total_cost_usd: 1 } });
   const r = run(p, env);
   assert.equal(r.status, 0);
-  assert.equal(plain(r.stdout).trim(), "Opus 4.5 │ $1.00");
+  assert.equal(plain(r.stdout).trim(), "Opus 4.5 • $1.00");
   assert.match(r.stderr, /\.claude\.json.*EACCES/);
   assert.match(r.stderr, /transcript.*EISDIR/);
   chmodSync(join(env.HOME!, ".claude.json"), 0o644);

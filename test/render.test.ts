@@ -22,8 +22,8 @@ test("cc_full: Claude Code payload renders identity and usage lines", () => {
   const out = plain(render(ccPayload, { now: NOW, git: { branch: "main", dirty: false }, icons: false }));
   assert.equal(
     out,
-    "Opus 4.5 │ tally-hub │ main │ $0.42\n" +
-      "Context █░░░░░░░░░ 12% (24k/200k) │ Usage 5h ████████░░ 82% (↻ 1h 52m) | Weekly █░░░░░░░░░ 13% (↻ 4d 21h)",
+    "Opus 4.5 • tally-hub • main • $0.42\n" +
+      "Context █░░░░░░░░░ 12% 24k/200k • 5h ████████░░ 82% ↻ 1h 52m • Weekly █░░░░░░░░░ 13% ↻ 4d 21h",
   );
 });
 
@@ -47,8 +47,8 @@ test("agy_full: agy payload adds plan and state, quota shown as used percent", (
   const out = plain(render(agyPayload("Gemini 3.5 Flash (High)"), { now: NOW, git: { branch: "main", dirty: false }, icons: false }));
   assert.equal(
     out,
-    "3.5 Flash High | Pro │ my-app │ main │ Idle\n" +
-      "Context █░░░░░░░░░ 12% (125k/1M) │ Usage 5h ████████░░ 82% (↻ 1h 52m) | Weekly █░░░░░░░░░ 13% (↻ 4d 21h)",
+    "3.5 Flash High  Pro • my-app • main • Idle\n" +
+      "Context █░░░░░░░░░ 12% 125k/1M • 5h ████████░░ 82% ↻ 1h 52m • Weekly █░░░░░░░░░ 13% ↻ 4d 21h",
   );
 });
 
@@ -56,24 +56,24 @@ test("agy_bucket: a non-Gemini model reads the 3p quota buckets", () => {
   const out = plain(render(agyPayload("Claude Sonnet 4.6 (Thinking)"), { now: NOW, git: null, icons: false }));
   assert.equal(
     out,
-    "Sonnet 4.6 Thinking | Pro │ my-app │ Idle\n" +
-      "Context █░░░░░░░░░ 12% (125k/1M) │ Usage 5h ░░░░░░░░░░ 0% (↻ 5h 0m) | Weekly █████░░░░░ 50% (↻ 2d 0h)",
+    "Sonnet 4.6 Thinking  Pro • my-app • Idle\n" +
+      "Context █░░░░░░░░░ 12% 125k/1M • 5h ░░░░░░░░░░ 0% ↻ 5h 0m • Weekly █████░░░░░ 50% ↻ 2d 0h",
   );
 });
 
 test("missing_fields: absent sections are omitted, nothing invented", () => {
   const out = plain(render({ model: { display_name: "Opus 4.5" }, cwd: "/Users/x/proj/tally-hub" }, { now: NOW, git: null, icons: false }));
-  assert.equal(out, "Opus 4.5 │ tally-hub");
+  assert.equal(out, "Opus 4.5 • tally-hub");
   const noQuota = { ...ccPayload, rate_limits: null };
   assert.equal(
     plain(render(noQuota, { now: NOW, git: null, icons: false })),
-    "Opus 4.5 │ tally-hub │ $0.42\nContext █░░░░░░░░░ 12% (24k/200k)",
+    "Opus 4.5 • tally-hub • $0.42\nContext █░░░░░░░░░ 12% 24k/200k",
   );
 });
 
 test("dirty: a dirty worktree marks the branch with *", () => {
   const out = plain(render(ccPayload, { now: NOW, git: { branch: "main", dirty: true }, icons: false }));
-  assert.match(out.split("\n")[0], /│ main\* │/);
+  assert.match(out.split("\n")[0], / • main\* • /);
 });
 
 test("countdown: under an hour shows minutes; a past reset hides the countdown", () => {
@@ -83,7 +83,7 @@ test("countdown: under an hour shows minutes; a past reset hides the countdown",
       seven_day: { used_percentage: 50, resets_at: nowSec - 60 },
     },
   };
-  assert.equal(plain(render(p, { now: NOW, git: null, icons: false })), "Usage 5h █████░░░░░ 50% (↻ 52m) | Weekly █████░░░░░ 50%");
+  assert.equal(plain(render(p, { now: NOW, git: null, icons: false })), "5h █████░░░░░ 50% ↻ 52m • Weekly █████░░░░░ 50%");
 });
 
 test("bar_color: green under 70, yellow 70-89, red from 90", () => {
@@ -99,20 +99,20 @@ const noGit = { now: NOW, git: null, icons: false };
 
 test("context: percent from the host, amounts from total_input_tokens", () => {
   const p = { context_window: { used_percentage: 48, total_input_tokens: 192000, context_window_size: 1000000 } };
-  assert.equal(plain(render(p, noGit)), "Context █████░░░░░ 48% (192k/1M)");
+  assert.equal(plain(render(p, noGit)), "Context █████░░░░░ 48% 192k/1M");
   const noTotal = { context_window: { used_percentage: 48, context_window_size: 1000000 } };
   assert.equal(plain(render(noTotal, noGit)), "Context █████░░░░░ 48%");
 });
 
 test("context: token amounts round up to the next unit", () => {
   const p = { context_window: { used_percentage: 1, total_input_tokens: 600, context_window_size: 999600 } };
-  assert.equal(plain(render(p, noGit)), "Context ░░░░░░░░░░ 1% (600/1M)");
+  assert.equal(plain(render(p, noGit)), "Context ░░░░░░░░░░ 1% 600/1M");
 });
 
 test("agy_bucket: Orchestrator reads gemini, claude/gpt/oss names read 3p, case-insensitive", () => {
-  const usage = (model: string) => plain(render(agyPayload(model), noGit)).split("\n")[1].split(" │ ")[1];
-  const gemini = "Usage 5h ████████░░ 82% (↻ 1h 52m) | Weekly █░░░░░░░░░ 13% (↻ 4d 21h)";
-  const thirdParty = "Usage 5h ░░░░░░░░░░ 0% (↻ 5h 0m) | Weekly █████░░░░░ 50% (↻ 2d 0h)";
+  const usage = (model: string) => plain(render(agyPayload(model), noGit)).split("\n")[1].split(" • ").slice(1).join(" • ");
+  const gemini = "5h ████████░░ 82% ↻ 1h 52m • Weekly █░░░░░░░░░ 13% ↻ 4d 21h";
+  const thirdParty = "5h ░░░░░░░░░░ 0% ↻ 5h 0m • Weekly █████░░░░░ 50% ↻ 2d 0h";
   assert.equal(usage("Orchestrator (Argon)"), gemini);
   assert.equal(usage("gemini 4 neon"), gemini);
   assert.equal(usage("GPT-OSS 120B (Medium)"), thirdParty);
@@ -141,18 +141,18 @@ test("bar_color: colour follows the displayed whole percent; out-of-range values
 test("countdown: a reset due now is hidden; a day boundary shows days", () => {
   const usage = (resets_at: number) =>
     plain(render({ rate_limits: { five_hour: { used_percentage: 50, resets_at } } }, noGit));
-  assert.equal(usage(nowSec), "Usage 5h █████░░░░░ 50%");
-  assert.equal(usage(nowSec + 30 * 3600), "Usage 5h █████░░░░░ 50% (↻ 1d 6h)");
-  assert.equal(usage(nowSec + 23 * 3600 + 59 * 60), "Usage 5h █████░░░░░ 50% (↻ 23h 59m)");
+  assert.equal(usage(nowSec), "5h █████░░░░░ 50%");
+  assert.equal(usage(nowSec + 30 * 3600), "5h █████░░░░░ 50% ↻ 1d 6h");
+  assert.equal(usage(nowSec + 23 * 3600 + 59 * 60), "5h █████░░░░░ 50% ↻ 23h 59m");
 });
 
 test("missing_fields: unreadable or absent reset times and buckets are not invented", () => {
   const cc = (five_hour: object) => plain(render({ rate_limits: { five_hour } }, noGit));
-  assert.equal(cc({ used_percentage: 50, resets_at: 1e20 }), "Usage 5h █████░░░░░ 50%");
-  assert.equal(cc({ used_percentage: 50 }), "Usage 5h █████░░░░░ 50%");
+  assert.equal(cc({ used_percentage: 50, resets_at: 1e20 }), "5h █████░░░░░ 50%");
+  assert.equal(cc({ used_percentage: 50 }), "5h █████░░░░░ 50%");
   const agy = (quota: object) => plain(render({ product: "antigravity", model: { display_name: "Gemini 4" }, quota }, noGit));
-  assert.equal(agy({ "gemini-5h": { remaining_fraction: 0.5, reset_time: "soon" } }), "4\nUsage 5h █████░░░░░ 50%");
-  assert.equal(agy({ "gemini-5h": { reset_time: iso(60) }, "gemini-weekly": { remaining_fraction: 0.5 } }), "4\nUsage Weekly █████░░░░░ 50%");
+  assert.equal(agy({ "gemini-5h": { remaining_fraction: 0.5, reset_time: "soon" } }), "4\n5h █████░░░░░ 50%");
+  assert.equal(agy({ "gemini-5h": { reset_time: iso(60) }, "gemini-weekly": { remaining_fraction: 0.5 } }), "4\nWeekly █████░░░░░ 50%");
 });
 
 const fullCc = {
@@ -184,9 +184,9 @@ test("cc_full + icons: every segment carries its Nerd Font icon by default", () 
   );
   assert.equal(
     out,
-    " Opus 4.5 |  Team Premium │  tally-hub │  main* │  Working │  $3.21 │  16m\n" +
-      "Context █████░░░░░ 48% (96k/200k) │ Usage  ████████░░ 82% (↻ 1h 52m) |  █░░░░░░░░░ 13% (↻ 4d 21h)\n" +
-      "Tokens 119k [in 100k (96% cached) · out 19k] │ 86 tok/s",
+    " Opus 4.5   Team Premium •  tally-hub •  main* •  Working •  $3.21 •  16m\n" +
+      "Context █████░░░░░ 48% 96k/200k •  ████████░░ 82% ↻ 1h 52m •  █░░░░░░░░░ 13% ↻ 4d 21h\n" +
+      "Tokens 119k  in 100k (96% cached)  out 19k • 86 tok/s",
   );
 });
 
@@ -195,32 +195,32 @@ test("no_icons: no icon glyphs, windows labelled 5h and Weekly", () => {
   assert.doesNotMatch(out, /[-]/);
   assert.equal(
     plain(out),
-    "Opus 4.5 | Team Premium │ tally-hub │ Working │ $3.21 │ 16m\n" +
-      "Context █████░░░░░ 48% (96k/200k) │ Usage 5h ████████░░ 82% (↻ 1h 52m) | Weekly █░░░░░░░░░ 13% (↻ 4d 21h)\n" +
-      "Tokens 119k [in 100k (96% cached) · out 19k] │ 86 tok/s",
+    "Opus 4.5  Team Premium • tally-hub • Working • $3.21 • 16m\n" +
+      "Context █████░░░░░ 48% 96k/200k • 5h ████████░░ 82% ↻ 1h 52m • Weekly █░░░░░░░░░ 13% ↻ 4d 21h\n" +
+      "Tokens 119k  in 100k (96% cached)  out 19k • 86 tok/s",
   );
 });
 
 test("cc_plan: rate-limit tier wins, else organization type, else omitted", () => {
   const plan = (oauthAccount: object | undefined) =>
     plain(render({ model: { display_name: "Opus" } }, { ...noGit, claudeConfig: oauthAccount && { oauthAccount } })).split("\n")[0];
-  assert.equal(plan({ organizationType: "claude_max", userRateLimitTier: "default_claude_max_20x" }), "Opus | Max 20x");
-  assert.equal(plan({ organizationType: "claude_max", userRateLimitTier: "default_claude_max_5x" }), "Opus | Max 5x");
-  assert.equal(plan({ organizationType: "claude_team", userRateLimitTier: "default_claude_max_5x" }), "Opus | Team Premium");
+  assert.equal(plan({ organizationType: "claude_max", userRateLimitTier: "default_claude_max_20x" }), "Opus  Max 20x");
+  assert.equal(plan({ organizationType: "claude_max", userRateLimitTier: "default_claude_max_5x" }), "Opus  Max 5x");
+  assert.equal(plan({ organizationType: "claude_team", userRateLimitTier: "default_claude_max_5x" }), "Opus  Team Premium");
   assert.equal(plan({ organizationType: "constructor" }), "Opus");
-  assert.equal(plan({ organizationType: "claude_pro", userRateLimitTier: "default_claude_max_5x" }), "Opus | Pro");
+  assert.equal(plan({ organizationType: "claude_pro", userRateLimitTier: "default_claude_max_5x" }), "Opus  Pro");
   assert.equal(plan({ userRateLimitTier: "default_claude_max_5x" }), "Opus");
-  assert.equal(plan({ organizationType: "claude_team", userRateLimitTier: "default_raven" }), "Opus | Team");
-  assert.equal(plan({ organizationType: "claude_pro" }), "Opus | Pro");
-  assert.equal(plan({ organizationType: "claude_max" }), "Opus | Max");
-  assert.equal(plan({ organizationType: "claude_enterprise" }), "Opus | Enterprise");
+  assert.equal(plan({ organizationType: "claude_team", userRateLimitTier: "default_raven" }), "Opus  Team");
+  assert.equal(plan({ organizationType: "claude_pro" }), "Opus  Pro");
+  assert.equal(plan({ organizationType: "claude_max" }), "Opus  Max");
+  assert.equal(plan({ organizationType: "claude_enterprise" }), "Opus  Enterprise");
   assert.equal(plan({ organizationType: "something_new" }), "Opus");
   assert.equal(plan(undefined), "Opus");
 });
 
 test("cc_state: the hook-written state follows the branch", () => {
   const out = plain(render({ cwd: "/x/app" }, { now: NOW, git: { branch: "dev", dirty: false }, icons: false, state: "Tool" }));
-  assert.equal(out, "app │ dev │ Tool");
+  assert.equal(out, "app • dev • Tool");
 });
 
 test("duration: minutes, hours, days; agy counts from the conversation start", () => {
@@ -250,14 +250,14 @@ test("cc_speed: speed from the request start; spans under 0.5s show no speed; un
 
 test("agy_tokens: totals only, no cache rate or timing", () => {
   const p = { product: "antigravity", context_window: { total_input_tokens: 125000, total_output_tokens: 5000 } };
-  assert.equal(plain(render(p, { ...noGit, transcriptTail: transcript })), "Tokens 130k [in 125k · out 5k]");
+  assert.equal(plain(render(p, { ...noGit, transcriptTail: transcript })), "Tokens 130k  in 125k  out 5k");
 });
 
 test("cc_tokens: under 10k keeps one decimal; the cache rate never rounds up to 100%", () => {
   const p = {
     context_window: { current_usage: { input_tokens: 4, cache_creation_input_tokens: 9, cache_read_input_tokens: 205035, output_tokens: 1363 } },
   };
-  assert.equal(plain(render(p, noGit)), "Tokens 206k [in 205k (99% cached) · out 1.4k]");
+  assert.equal(plain(render(p, noGit)), "Tokens 206k  in 205k (99% cached)  out 1.4k");
 });
 
 test("cc_speed: API error entries are not responses; a 0.5s span still shows speed", () => {
@@ -297,8 +297,8 @@ test("cc_tokens: an all-zero current_usage (after /compact) is empty", () => {
 });
 
 test("agy_bucket: claude, gpt or oss anywhere in the name, each on its own", () => {
-  const usage = (model: string) => plain(render(agyPayload(model), noGit)).split("\n")[1].split(" │ ")[1];
-  const thirdParty = "Usage 5h ░░░░░░░░░░ 0% (↻ 5h 0m) | Weekly █████░░░░░ 50% (↻ 2d 0h)";
+  const usage = (model: string) => plain(render(agyPayload(model), noGit)).split("\n")[1].split(" • ").slice(1).join(" • ");
+  const thirdParty = "5h ░░░░░░░░░░ 0% ↻ 5h 0m • Weekly █████░░░░░ 50% ↻ 2d 0h";
   for (const model of ["Anthropic Claude 4", "OpenAI GPT-5", "OSS 120B", "gpt 5 mini"]) assert.equal(usage(model), thirdParty, model);
 });
 
@@ -337,4 +337,51 @@ test("cc_speed: an unparseable first stamp shows nothing; a first block at the r
   ].join("\n");
   assert.equal(timing(reply("garbage")), "");
   assert.equal(timing(reply(tsAt(0))), "25 tok/s");
+});
+
+const ESC = (code: string | number, s: string) => `\x1b[${code}m${s}\x1b[0m`;
+const DOT = ` ${ESC(90, "•")} `;
+
+test("line1_colors: each identity segment has its own colour, separated by a grey bullet", () => {
+  const p = {
+    model: { display_name: "Opus 4.5" },
+    workspace: { current_dir: "/x/app" },
+    cost: { total_cost_usd: 3.21, total_duration_ms: 960_000 },
+  };
+  const config = { oauthAccount: { organizationType: "claude_pro" } };
+  const line1 = (git: { branch: string; dirty: boolean } | null, state?: string) =>
+    render(p, { now: NOW, git, icons: false, claudeConfig: config, state }).split("\n")[0];
+  assert.equal(
+    line1({ branch: "main", dirty: false }, "Working"),
+    `${ESC("1;97", "Opus 4.5")}  ${ESC(35, "Pro")}${DOT}${ESC(34, "app")}${DOT}${ESC(32, "main")}${DOT}${ESC(33, "Working")}${DOT}$3.21${DOT}${ESC(90, "16m")}`,
+  );
+  assert.equal(line1({ branch: "main", dirty: true }).split(DOT)[2], ESC(33, "main*"));
+  assert.equal(line1(null, "Tool").split(DOT)[2], ESC(36, "Tool"));
+  assert.equal(line1(null, "Idle").split(DOT)[2], ESC(90, "Idle"));
+  const agy = render({ product: "antigravity", agent_state: "tool_use" }, { now: NOW, git: null, icons: false });
+  assert.equal(agy, "Tool use");
+});
+
+test("line1_colors: an icon takes its segment's colour", () => {
+  const out = render({ workspace: { current_dir: "/x/app" } }, { now: NOW, git: null, icons: true });
+  assert.equal(out, ESC(34, " app"));
+});
+
+test("line23_color: lines 2 and 3 are cyan, only the filled blocks take the usage colour", () => {
+  const nowSec = NOW.getTime() / 1000;
+  const p = {
+    context_window: { used_percentage: 48, total_input_tokens: 96_000, context_window_size: 200_000,
+      current_usage: { input_tokens: 1000, cache_creation_input_tokens: 0, cache_read_input_tokens: 99_000, output_tokens: 19_000 } },
+    rate_limits: { five_hour: { used_percentage: 75, resets_at: nowSec + 3600 }, seven_day: { used_percentage: 100 } },
+  };
+  const [line2, line3] = render(p, { now: NOW, git: null, icons: false }).split("\n");
+  assert.equal(
+    line2,
+    `${ESC(36, "Context ")}${ESC(32, "█████")}${ESC(36, "░░░░░ 48% 96k/200k")}${DOT}` +
+      `${ESC(36, "5h ")}${ESC(33, "████████")}${ESC(36, "░░ 75% ↻ 1h 0m")}${DOT}` +
+      `${ESC(36, "Weekly ")}${ESC(31, "██████████")}${ESC(36, " 100%")}`,
+  );
+  assert.equal(line3, ESC(36, "Tokens 119k  in 100k (99% cached)  out 19k"));
+  const empty = render({ context_window: { used_percentage: 0 } }, { now: NOW, git: null, icons: false });
+  assert.equal(empty, `${ESC(36, "Context ")}${ESC(36, "░░░░░░░░░░ 0%")}`);
 });
