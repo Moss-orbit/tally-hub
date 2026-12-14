@@ -388,3 +388,17 @@ test("setup_codex: a commented-out key before an array, and a later table's arra
   assert.equal(run('[tui]\ntheme = "dark"\n\n[profiles.work]\nstatus_line = ["keep"]\n'),
     `[tui]\nstatus_line = ${CODEX_ITEMS}\ntheme = "dark"\n\n[profiles.work]\nstatus_line = ["keep"]\n`);
 });
+
+test("setup_codex: a status_line holding integers is replaced and reported, not a crash", () => {
+  const env = { ...sandbox(), CODEX_HOME: tmp() };
+  const file = join(env.CODEX_HOME!, "config.toml");
+  writeFileSync(file, '[tui]\nstatus_line = [1, "git-branch"]\n');
+  const r = setup(env, ["codex"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /previous \[tui\] status_line: \["1n","git-branch"\]/);
+  assert.equal(readFileSync(file, "utf8"), `[tui]\nstatus_line = ${CODEX_ITEMS}\n`);
+  writeFileSync(file, "[tui]\nstatus_line = 5\n");
+  const foreign = setup(env, ["codex", "--remove"]);
+  assert.equal(foreign.status, 0, foreign.stderr);
+  assert.match(foreign.stdout, /not tally-hub's, left as is: "5n"/);
+});
