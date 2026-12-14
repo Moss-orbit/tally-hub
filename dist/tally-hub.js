@@ -1,6 +1,47 @@
 // src/main.ts
+import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync as statSync2, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+// src/git.ts
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { statSync } from "node:fs";
+import { win32 } from "node:path";
+function findOnPath(name, pathEnv, isFile2) {
+  for (const dir of pathEnv.split(";")) {
+    if (!win32.isAbsolute(dir)) continue;
+    const candidate = win32.join(dir, `${name}.exe`);
+    if (isFile2(candidate)) return candidate;
+  }
+  return void 0;
+}
+var isFile = (p) => statSync(p, { throwIfNoEntry: false })?.isFile() ?? false;
+function readGit(cwd) {
+  const git = process.platform === "win32" ? findOnPath("git", process.env.PATH ?? "", isFile) : "git";
+  if (!git) return null;
+  let out;
+  try {
+    out = execFileSync(git, ["status", "--porcelain=v2", "--branch"], {
+      cwd,
+      encoding: "utf8",
+      timeout: 300,
+      killSignal: "SIGKILL",
+      // a git that ignores SIGTERM would otherwise hold the status line until it exits
+      maxBuffer: 32 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"],
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" }
+      // never refresh the index under a concurrent commit
+    });
+  } catch (e) {
+    const err = e;
+    if (err.code === "ENOENT" || err.code === "ETIMEDOUT" || typeof err.status === "number" && err.status !== 0) return null;
+    throw e;
+  }
+  const lines = out.split("\n").filter(Boolean);
+  const head = lines.find((l) => l.startsWith("# branch.head "))?.slice("# branch.head ".length);
+  if (!head) return null;
+  return { branch: head, dirty: lines.some((l) => !l.startsWith("#")) };
+}
 
 // src/render.ts
 var ICON = {
@@ -42,8 +83,8 @@ function claudeTokens(p) {
   const read = num(u?.cache_read_input_tokens);
   const output = num(u?.output_tokens);
   if (fresh === void 0 || created === void 0 || read === void 0 || output === void 0) return void 0;
-  const input2 = fresh + created + read;
-  return { input: input2, output, cachedPct: input2 > 0 ? read / input2 * 100 : void 0 };
+  const input = fresh + created + read;
+  return { input, output, cachedPct: input > 0 ? read / input * 100 : void 0 };
 }
 function transcriptTiming(tail) {
   if (!tail) return void 0;
@@ -114,9 +155,9 @@ function fromAgy(p, env) {
   };
 }
 function agyTokens(p) {
-  const input2 = num(p.context_window?.total_input_tokens);
+  const input = num(p.context_window?.total_input_tokens);
   const output = num(p.context_window?.total_output_tokens);
-  return input2 === void 0 || output === void 0 ? void 0 : { input: input2, output };
+  return input === void 0 || output === void 0 ? void 0 : { input, output };
 }
 var basename = (path) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
 function tokens(n) {
@@ -148,8 +189,8 @@ function windowText(label, w, now) {
   const left = w.resetAt && countdown(w.resetAt, now);
   return `${label} ${bar(w.usedPct)} ${pct(w.usedPct)}${left ? ` (\u21BB ${left})` : ""}`;
 }
-function render(payload2, env) {
-  const p = payload2;
+function render(payload, env) {
+  const p = payload;
   const hud = p.product === "antigravity" ? fromAgy(p, env) : fromClaude(p, env);
   const icon = (glyph, text) => env.icons ? `${glyph} ${text}` : text;
   const identity = [];
@@ -172,9 +213,9 @@ function render(payload2, env) {
   if (windows.length) usage.push(`Usage ${windows.join(" | ")}`);
   const perf = [];
   if (hud.tokens) {
-    const { input: input2, output, cachedPct } = hud.tokens;
+    const { input, output, cachedPct } = hud.tokens;
     const cached = cachedPct === void 0 ? "" : ` (${pct(cachedPct)} cached)`;
-    perf.push(`Tokens ${tokens(input2 + output)} [in ${tokens(input2)}${cached} \xB7 out ${tokens(output)}]`);
+    perf.push(`Tokens ${tokens(input + output)} [in ${tokens(input)}${cached} \xB7 out ${tokens(output)}]`);
   }
   if (hud.timing) {
     perf.push(`TTFT ${hud.timing.ttftSec.toFixed(1)}s`);
@@ -184,35 +225,103 @@ function render(payload2, env) {
 }
 
 // src/main.ts
-function readGit(cwd2) {
-  let out;
-  try {
-    out = execFileSync("git", ["status", "--porcelain=v2", "--branch"], {
-      cwd: cwd2,
-      encoding: "utf8",
-      timeout: 300,
-      stdio: ["ignore", "pipe", "ignore"]
-    });
-  } catch {
-    return null;
-  }
-  const lines = out.split("\n").filter(Boolean);
-  const head = lines.find((l) => l.startsWith("# branch.head "))?.slice("# branch.head ".length);
-  if (!head) return null;
-  return { branch: head, dirty: lines.some((l) => !l.startsWith("#")) };
-}
-var input = readFileSync(0, "utf8");
+var TRANSCRIPT_TAIL_BYTES = 256 * 1024;
+var HOOK_STATE = {
+  UserPromptSubmit: "Working",
+  PreToolUse: "Tool",
+  PostToolUse: "Working",
+  Stop: "Idle"
+};
+var SAFE_ID = /^[A-Za-z0-9_-]+$/;
 function fail(reason) {
-  process.stderr.write(`tally-hub: stdin is not a statusLine payload: ${reason}
+  process.stderr.write(`tally-hub: ${reason}
 `);
   process.exit(1);
 }
-var payload;
-try {
-  payload = JSON.parse(input);
-} catch (e) {
-  fail(e.message);
+function readStdinObject() {
+  let payload;
+  try {
+    payload = JSON.parse(readFileSync(0, "utf8"));
+  } catch (e) {
+    fail(`stdin is not a statusLine payload: ${e.message}`);
+  }
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
+    fail("stdin is not a statusLine payload: expected a JSON object");
+  }
+  return payload;
 }
-if (typeof payload !== "object" || payload === null || Array.isArray(payload)) fail("expected a JSON object");
-var cwd = payload?.workspace?.current_dir ?? payload?.cwd ?? process.cwd();
-process.stdout.write(render(payload, { now: /* @__PURE__ */ new Date(), git: readGit(cwd), icons: true }) + "\n");
+var isMissing = (e) => e.code === "ENOENT";
+function readIfExists(path) {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (e) {
+    if (isMissing(e)) return void 0;
+    throw e;
+  }
+}
+var stateFile = (sessionId) => join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "tally-hub", "state", sessionId);
+function claudeConfig() {
+  const text = readIfExists(join(process.env.CLAUDE_CONFIG_DIR || homedir(), ".claude.json"));
+  if (text === void 0) return void 0;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return void 0;
+  }
+}
+function transcriptTail(path) {
+  let fd;
+  try {
+    fd = openSync(path, "r");
+  } catch (e) {
+    if (isMissing(e)) return void 0;
+    throw e;
+  }
+  try {
+    const size = fstatSync(fd).size;
+    const length = Math.min(size, TRANSCRIPT_TAIL_BYTES);
+    const buf = Buffer.alloc(length);
+    readSync(fd, buf, 0, length, size - length);
+    return buf.toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+function agyStartedAt(conversationId) {
+  const db = join(homedir(), ".gemini", "antigravity-cli", "conversations", `${conversationId}.db`);
+  const st = statSync2(db, { throwIfNoEntry: false });
+  return st && st.birthtimeMs > 0 ? st.birthtime : void 0;
+}
+function runHook() {
+  const input = readStdinObject();
+  const state = HOOK_STATE[input.hook_event_name];
+  if (!state) return;
+  const id = input.session_id;
+  if (typeof id !== "string" || !SAFE_ID.test(id)) fail(`hook: unusable session_id ${JSON.stringify(id)}`);
+  const file = stateFile(id);
+  mkdirSync(join(file, ".."), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, state);
+  renameSync(tmp, file);
+}
+function runStatusline(icons) {
+  const p = readStdinObject();
+  const dir = workspaceDir(p);
+  const id = (v) => typeof v === "string" && SAFE_ID.test(v) ? v : void 0;
+  const isAgy = p.product === "antigravity";
+  const sessionId = id(p.session_id);
+  const conversationId = id(p.conversation_id);
+  const out = render(p, {
+    now: /* @__PURE__ */ new Date(),
+    git: dir === void 0 ? null : readGit(dir),
+    icons,
+    claudeConfig: isAgy ? void 0 : claudeConfig(),
+    state: !isAgy && sessionId ? readIfExists(stateFile(sessionId))?.trim() : void 0,
+    agyStartedAt: isAgy && conversationId ? agyStartedAt(conversationId) : void 0,
+    transcriptTail: !isAgy && typeof p.transcript_path === "string" ? transcriptTail(p.transcript_path) : void 0
+  });
+  process.stdout.write(out + "\n");
+}
+var args = process.argv.slice(2);
+if (args[0] === "hook") runHook();
+else runStatusline(!args.includes("--no-icons"));

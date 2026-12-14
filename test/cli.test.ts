@@ -111,7 +111,7 @@ test("git_safety: an unexpected git failure surfaces instead of hiding the branc
   const bin = tmp();
   writeFileSync(join(bin, "git"), "#!/bin/sh\n"); // not executable: EACCES
   chmodSync(join(bin, "git"), 0o644);
-  const r = run(payload(dir), { ...sandbox(), PATH: `${bin}:${process.env.PATH}` });
+  const r = run(payload(dir), { ...sandbox(), PATH: bin }); // only that git: execvp skips it when a later one exists
   assert.equal(r.status, 1);
   assert.match(r.stderr, /EACCES/);
 });
