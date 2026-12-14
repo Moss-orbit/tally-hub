@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync, execFileSync } from "node:child_process";
+import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, writeFileSync, chmodSync, realpathSync, mkdirSync, readFileSync, statSync, existsSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
@@ -279,4 +280,60 @@ test("git_safety: git output over the 32 MiB cap stops the HUD with the error", 
   assert.equal(r.status, 1);
   assert.equal(r.stdout, "");
   assert.match(r.stderr, /ENOBUFS/);
+});
+
+// gen_metadata rows as agy writes them: field 1 holds usage (4: 2 input, 3 output, 5 cache read) and the
+// generation time (12: a Duration of 1 seconds, 2 nanos).
+const varint = (n: number): number[] => (n < 128 ? [n] : [(n & 127) | 128, ...varint(Math.floor(n / 128))]);
+const field = (f: number, v: number | number[]): number[] =>
+  typeof v === "number" ? [...varint(f * 8), ...varint(v)] : [...varint(f * 8 + 2), ...varint(v.length), ...v];
+const genRow = (input: number, output: number, cacheRead: number, genSec: number) =>
+  Uint8Array.from(field(1, [
+    ...field(4, [...field(2, input), ...field(3, output), ...field(5, cacheRead)]),
+    ...field(12, [...field(1, Math.floor(genSec)), ...field(2, Math.round((genSec % 1) * 1e9))]),
+  ]));
+const agyDb = (home: string, id: string, rows: Uint8Array[]) => {
+  const conv = join(home, ".gemini", "antigravity-cli", "conversations");
+  mkdirSync(conv, { recursive: true });
+  const db = new DatabaseSync(join(conv, `${id}.db`));
+  db.exec("CREATE TABLE gen_metadata (idx integer PRIMARY KEY, data blob, size integer NOT NULL DEFAULT 0)");
+  rows.forEach((data, idx) => db.prepare("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)").run(idx, data));
+  db.close();
+  return join(conv, `${id}.db`);
+};
+const agyRun = (env: NodeJS.ProcessEnv, id: string) =>
+  run(JSON.stringify({ product: "antigravity", conversation_id: id, context_window: { total_input_tokens: 125000, total_output_tokens: 5000 } }), env);
+const lastLine = (out: string) => plain(out).trim().split("\n").at(-1);
+
+test("agy_tokens: cache rate and speed come from the newest row with output", () => {
+  const env = sandbox();
+  agyDb(env.HOME!, "c1", [genRow(11408, 330, 0, 0.61), genRow(2842, 205, 187_891, 0.69), genRow(9, 0, 190_000, 0)]);
+  const r = agyRun(env, "c1");
+  assert.equal(r.status, 0);
+  assert.equal(r.stderr, "");
+  assert.equal(lastLine(r.stdout), "Tokens 191k  in 191k (98% cached)  out 205 • 297 tok/s");
+});
+
+test("agy_tokens: no usable row keeps the payload totals, silently", () => {
+  const env = sandbox();
+  agyDb(env.HOME!, "c2", [genRow(9, 0, 100, 0)]);
+  const r = agyRun(env, "c2");
+  assert.equal(r.stderr, "");
+  assert.equal(lastLine(r.stdout), "Tokens 130k  in 125k  out 5k");
+});
+
+test("agy_side_file: an unreadable or corrupt database keeps the payload totals and says why", () => {
+  const env = sandbox();
+  const locked = agyDb(env.HOME!, "c3", [genRow(2842, 205, 187_891, 0.69)]);
+  chmodSync(locked, 0o000);
+  const r = agyRun(env, "c3");
+  chmodSync(locked, 0o644);
+  assert.equal(r.status, 0);
+  assert.equal(lastLine(r.stdout), "Tokens 130k  in 125k  out 5k");
+  assert.match(r.stderr, /agy conversation database/);
+  agyDb(env.HOME!, "c4", [Uint8Array.from([10, 200])]); // field 1 claims 200 bytes it does not have
+  const torn = agyRun(env, "c4");
+  assert.equal(torn.status, 0);
+  assert.equal(lastLine(torn.stdout), "Tokens 130k  in 125k  out 5k");
+  assert.match(torn.stderr, /agy conversation database.*gen_metadata/);
 });

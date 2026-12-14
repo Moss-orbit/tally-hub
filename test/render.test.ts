@@ -409,3 +409,17 @@ test("layout + line23_color: line 3 joins Tokens and speed with a grey bullet, b
     `${ESC(36, "Tokens 119k  in 100k (99% cached)  out 19k")}${DOT}${ESC(36, "86 tok/s")}`,
   );
 });
+
+test("agy_tokens: the latest request from the conversation database brings the cache rate", () => {
+  const p = { product: "antigravity", context_window: { total_input_tokens: 125000, total_output_tokens: 5000 } };
+  const agyUsage = { input: 2842, output: 205, cacheRead: 187_891, genSec: 0.69 };
+  assert.equal(plain(render(p, { ...noGit, agyUsage })), "Tokens 191k  in 191k (98% cached)  out 205 • 297 tok/s");
+});
+
+test("agy_speed: a generation under 0.5s, or none recorded, shows no speed", () => {
+  const p = { product: "antigravity" };
+  const usage = (genSec?: number) => plain(render(p, { ...noGit, agyUsage: { input: 100, output: 50, cacheRead: 900, genSec } }));
+  assert.equal(usage(0.49), "Tokens 1.1k  in 1k (90% cached)  out 50");
+  assert.equal(usage(undefined), "Tokens 1.1k  in 1k (90% cached)  out 50");
+  assert.equal(usage(0.5), "Tokens 1.1k  in 1k (90% cached)  out 50 • 100 tok/s");
+});
