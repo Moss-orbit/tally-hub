@@ -247,3 +247,10 @@ test("agy_tokens: totals only, no cache rate or timing", () => {
   const p = { product: "antigravity", context_window: { total_input_tokens: 125000, total_output_tokens: 5000 } };
   assert.equal(plain(render(p, { ...noGit, transcriptTail: transcript })), "Tokens 130k [in 125k · out 5k]");
 });
+
+test("cc_tokens: under 10k keeps one decimal; the cache rate never rounds up to 100%", () => {
+  const p = {
+    context_window: { current_usage: { input_tokens: 4, cache_creation_input_tokens: 9, cache_read_input_tokens: 205035, output_tokens: 1363 } },
+  };
+  assert.equal(plain(render(p, noGit)), "Tokens 206k [in 205k (99% cached) · out 1.4k]");
+});
