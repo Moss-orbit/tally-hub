@@ -52,7 +52,7 @@ Tokens 206k  in 205k (99% cached)  out 1.4k • 86 tok/s
   The second and third lines are cyan; only the filled bar cells take the usage colour. Segments are
   separated by a grey `•`.
 - The Context percentage is the host's own. Since Claude Code 2.1.336 it is measured against the
-  auto-compact window, so it can run ahead of the bracketed `used / window` figures.
+  auto-compact window, so it can run ahead of the `used/window` figures after it.
 - Speed is the latest response's output tokens divided by the time from the request (the user or
   tool-result entry) to the response's last entry; spans under 0.5 s show no speed. It is an estimate:
   the transcript stamps each content block when it completes, so it cannot give the time to the first
