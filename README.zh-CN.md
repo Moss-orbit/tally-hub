@@ -95,8 +95,10 @@ git clone <repo> ~/tally-hub
 }
 ```
 
-只有状态段需要这些 hooks。`Interrupt` 和 `StopFailure` 需要 Claude Code 2.1.335 或更新版本；没有它们的话，按 Esc
-或遇到 API 报错后，状态可能一直停在 `Working`，直到下一次提交。这些 hooks 在 `$XDG_CACHE_HOME/tally-hub/state/`（默认 `~/.cache/tally-hub/state/`）下每个会话写
+只有状态段需要这些 hooks。`Interrupt` 需要 Claude Code 2.1.335 或更新版本，`StopFailure` 需要 2.1.78 或更新版本。
+**旧版 Claude Code 请删掉它不认识的条目**：2.1.101 之前，只要有一个不认识的 hook 事件，Claude Code 就会忽略整个设置
+文件，`statusLine` 也一起失效。没有这两项的话，按 Esc、拒绝权限或遇到 API 报错后，状态可能一直停在 `Working`，直到
+下一次发送提示。这些 hooks 在 `$XDG_CACHE_HOME/tally-hub/state/`（默认 `~/.cache/tally-hub/state/`）下每个会话写
 一个小文件。这些事件上已经有别的 hook 的话，把 tally-hub 这一项加在旁边即可。
 
 ### agy

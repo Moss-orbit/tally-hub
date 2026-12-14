@@ -35,7 +35,8 @@ function readGit(cwd) {
     });
   } catch (e) {
     const err = e;
-    if (err.code === "ENOENT" || err.code === "ETIMEDOUT" || typeof err.status === "number" && err.status !== 0 || err.signal) return null;
+    if (err.code === "ENOENT" || err.code === "ETIMEDOUT") return null;
+    if (err.code === void 0 && (typeof err.status === "number" && err.status !== 0 || err.signal)) return null;
     throw e;
   }
   const lines = out.split("\n").filter(Boolean);

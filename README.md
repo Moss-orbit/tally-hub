@@ -100,9 +100,11 @@ nvm may not be on `PATH`.
 }
 ```
 
-The hooks are only needed for the State segment. `Interrupt` and `StopFailure` need Claude Code 2.1.335 or
-newer; without them the state can stay on `Working` after Esc or an API error until the next prompt. The
-hooks write one small file per session under
+The hooks are only needed for the State segment. `Interrupt` needs Claude Code 2.1.335 or newer and
+`StopFailure` 2.1.78 or newer. **On an older Claude Code, delete the entries it does not know:** before
+2.1.101 one unknown hook event makes Claude Code ignore the whole settings file, the `statusLine` entry
+included. Without them the state can stay on `Working` after Esc, a denied permission or an API error until
+the next prompt. The hooks write one small file per session under
 `$XDG_CACHE_HOME/tally-hub/state/` (default `~/.cache/tally-hub/state/`). If you already have hooks for these
 events, add the tally-hub entry next to them.
 

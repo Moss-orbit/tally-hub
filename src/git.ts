@@ -36,8 +36,10 @@ export function readGit(cwd: string): Git {
   } catch (e) {
     const err = e as NodeJS.ErrnoException & { status?: number | null; signal?: string | null };
     // spec no_git / git_safety: git missing (or cwd gone), too slow, refusing (not a repo, dubious
-    // ownership), or killed by a signal (a crash; Windows reports the same as an exit code)
-    if (err.code === "ENOENT" || err.code === "ETIMEDOUT" || (typeof err.status === "number" && err.status !== 0) || err.signal) return null;
+    // ownership), or killed by a signal (a crash; Windows reports the same as an exit code). Node also
+    // kills git itself on other errors (ENOBUFS past maxBuffer), so a signal counts only with no code.
+    if (err.code === "ENOENT" || err.code === "ETIMEDOUT") return null;
+    if (err.code === undefined && ((typeof err.status === "number" && err.status !== 0) || err.signal)) return null;
     throw e;
   }
   const lines = out.split("\n").filter(Boolean);
