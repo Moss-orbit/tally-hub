@@ -351,3 +351,40 @@ test("setup_errors: a read-only settings file is refused, nothing written", () =
   assert.equal(readFileSync(file, "utf8"), '{"theme":"dark"}');
   assert.equal(backups(env.CLAUDE_CONFIG_DIR!).length, 0);
 });
+
+test("setup_codex: dates, times and integers past 2^53 elsewhere in the file do not block the edit", () => {
+  const env = { ...sandbox(), CODEX_HOME: tmp() };
+  const file = join(env.CODEX_HOME!, "config.toml");
+  const before = 'd = 1979-05-27\nt = 07:32:00\nlocal = 1979-05-27T07:32:00\noffset = 1979-05-27T00:32:00-07:00\nn = 9007199254740993\n';
+  writeFileSync(file, before);
+  const set = setup(env, ["codex"]);
+  assert.equal(set.status, 0, set.stderr);
+  assert.equal(readFileSync(file, "utf8"), `${before}\n[tui]\nstatus_line = ${CODEX_ITEMS}\n`);
+  const removed = setup(env, ["codex", "--remove"]);
+  assert.equal(removed.status, 0, removed.stderr);
+  assert.equal(readFileSync(file, "utf8"), `${before}\n[tui]\n`);
+});
+
+test("setup_codex: an invalid config.toml is refused as invalid before any edit", () => {
+  const env = { ...sandbox(), CODEX_HOME: tmp() };
+  const file = join(env.CODEX_HOME!, "config.toml");
+  writeFileSync(file, '[tui]\nstatus_line = ["a" "b"]\n');
+  const r = setup(env, ["codex"]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /config\.toml is not valid TOML/);
+  assert.equal(readFileSync(file, "utf8"), '[tui]\nstatus_line = ["a" "b"]\n');
+});
+
+test("setup_codex: a commented-out key before an array, and a later table's array status_line, stay as they are", () => {
+  const run = (content: string) => {
+    const env = { ...sandbox(), CODEX_HOME: tmp() };
+    const file = join(env.CODEX_HOME!, "config.toml");
+    writeFileSync(file, content);
+    const r = setup(env, ["codex"]);
+    assert.equal(r.status, 0, `${content}\n${r.stderr}`);
+    return readFileSync(file, "utf8");
+  };
+  assert.equal(run('[tui]\n# status_line = ["git-branch"]\nx = [1]\n'), `[tui]\nstatus_line = ${CODEX_ITEMS}\n# status_line = ["git-branch"]\nx = [1]\n`);
+  assert.equal(run('[tui]\ntheme = "dark"\n\n[profiles.work]\nstatus_line = ["keep"]\n'),
+    `[tui]\nstatus_line = ${CODEX_ITEMS}\ntheme = "dark"\n\n[profiles.work]\nstatus_line = ["keep"]\n`);
+});
