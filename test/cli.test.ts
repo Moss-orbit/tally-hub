@@ -36,7 +36,7 @@ test("no_git: a directory outside git renders without a branch", () => {
   assert.equal(r.stderr, ""); // side_files: missing optional files are silent
 });
 
-test("git: branch comes from the workspace dir, untracked files mark it dirty", () => {
+test("dirty: the branch comes from the workspace dir, untracked files mark it dirty", () => {
   const dir = tmp();
   execFileSync("git", ["init", "-q", "-b", "feat"], { cwd: dir });
   assert.equal(plain(run(payload(dir)).stdout).trim(), `Opus 4.5 │ ${basename(dir)} │ feat`);
@@ -155,6 +155,7 @@ test("cc_state: the hook writes the session's state and the status line shows it
     assert.equal(line(), `app │ ${state}`);
   }
   assert.equal(hook("Notification").status, 0);
+  assert.equal(hook("constructor").status, 0); // an inherited key is not an event either
   assert.equal(line(), "app │ Idle");
   for (const [event, state] of [["UserPromptSubmit", "Working"], ["Interrupt", "Idle"], ["PreToolUse", "Tool"], ["PostToolUseFailure", "Working"], ["StopFailure", "Idle"]]) {
     assert.equal(hook(event).status, 0);
