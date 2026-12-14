@@ -402,3 +402,18 @@ test("setup_codex: a status_line holding integers is replaced and reported, not 
   assert.equal(foreign.status, 0, foreign.stderr);
   assert.match(foreign.stdout, /not tally-hub's, left as is: "5n"/);
 });
+
+test("setup_codex: a list with an inline table, or one that joins to tally-hub's text, is not tally-hub's", () => {
+  const env = { ...sandbox(), CODEX_HOME: tmp() };
+  const file = join(env.CODEX_HOME!, "config.toml");
+  writeFileSync(file, '[tui]\nstatus_line = [{ a = 1 }, "git-branch"]\n');
+  const table = setup(env, ["codex", "--remove"]);
+  assert.equal(table.status, 0, table.stderr);
+  assert.match(table.stdout, /not tally-hub's/);
+  const items: string[] = JSON.parse(CODEX_ITEMS);
+  const lookalike = `[tui]\nstatus_line = [${JSON.stringify(`${items[0]}\n${items[1]}`)}, ${items.slice(2).map((i) => `"${i}"`).join(", ")}]\n`;
+  writeFileSync(file, lookalike);
+  const removed = setup(env, ["codex", "--remove"]);
+  assert.match(removed.stdout, /not tally-hub's/);
+  assert.equal(readFileSync(file, "utf8"), lookalike);
+});
