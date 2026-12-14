@@ -1,6 +1,6 @@
 {
   "name": "tally-hub",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Three-line status-line HUD for Claude Code and Antigravity CLI: model, plan, directory, git branch, state, cost, duration, context and quota bars, tokens and speed.",
   "author": {
     "name": "Moss-orbit"

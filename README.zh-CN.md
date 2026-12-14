@@ -86,7 +86,8 @@ Tokens 206k  in 205k (99% cached)  out 1.4k • 86 tok/s
 ```
 
 插件自带状态段需要的 hooks；`/tally-hub:setup` 把 status line 指向它。setup 把 `statusLine` 写进
-`$CLAUDE_CONFIG_DIR/settings.json`（没设时写 `~/.claude/settings.json`），用运行它的那个 `node` 的绝对路径，
+`$CLAUDE_CONFIG_DIR/settings.json`（没设时写 `~/.claude/settings.json`；`CLAUDE_CONFIG_DIR` 指向别处时，比如 Orca 的
+profile，两份都写：Orca 会用 `~/.claude/settings.json` 重新生成各个 profile，并在那里没有 statusLine 时装上它自己的），用运行它的那个 `node` 的绝对路径，
 写之前先备份成 `settings.json.bak-tally-hub-<时间>`，并打印被替换的 status line。写入的命令每次重绘都运行
 已安装的最新版本，所以插件升级后不用重新 setup。重复运行不会改动任何东西。
 

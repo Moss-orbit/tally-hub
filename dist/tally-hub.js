@@ -338,7 +338,7 @@ function decodeRow(data, idx) {
 // src/setup.ts
 import { accessSync, chmodSync, constants, copyFileSync, existsSync as existsSync2, mkdirSync, readFileSync, realpathSync, renameSync, statSync as statSync3, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { dirname, join, posix, win32 as win322 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // node_modules/smol-toml/dist/error.js
@@ -1111,13 +1111,21 @@ var CODEX_ITEMS = [
   "weekly-limit",
   "used-tokens"
 ];
-var sh = (s) => /^[\w./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
-function statusLineCommand(host) {
-  const bundle = fileURLToPath(import.meta.url);
-  const node = process.execPath;
+var sh = (s) => /^[\w./:-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
+function statusLineCommandFor(host, bundle, node, platform) {
+  const slash = (p) => platform === "win32" ? p.replace(/\\/g, "/") : p;
+  bundle = slash(bundle);
+  node = slash(node);
   const cached = host === "claude" ? bundle.match(/^(.*\/plugins\/cache\/[^/]+\/[^/]+)\/[^/]+\/dist\/tally-hub\.js$/) : null;
   if (!cached) return `${sh(node)} ${sh(bundle)}`;
   return `d=$(printf '%s\\n' ${sh(cached[1])}/*/ | sort -V | tail -1); exec ${sh(node)} "\${d}dist/tally-hub.js"`;
+}
+var statusLineCommand = (host) => statusLineCommandFor(host, fileURLToPath(import.meta.url), process.execPath, process.platform);
+function nodeOnPath(pathEnv, platform, isFile2) {
+  const sep = platform === "win32" ? ";" : ":";
+  const name = platform === "win32" ? "node.exe" : "node";
+  const joinP = platform === "win32" ? win322.join : posix.join;
+  return pathEnv.split(sep).some((d) => d !== "" && isFile2(joinP(d, name)));
 }
 var ours = (command) => typeof command === "string" && command.includes("tally-hub.js");
 var stamp2 = () => (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").replace("T", "-").replace(".", "-").slice(0, 19);
@@ -1147,8 +1155,7 @@ function configDir(variable, fallback, fail2) {
   if (value === "") fail2(`${variable} is set but empty; set it to a folder or unset it`);
   return value ?? fallback;
 }
-function setupJson(host, remove, fail2) {
-  const file = host === "claude" ? join(configDir("CLAUDE_CONFIG_DIR", join(homedir(), ".claude"), fail2), "settings.json") : join(homedir(), ".gemini", "antigravity-cli", "settings.json");
+function setupJson(host, file, remove, fail2) {
   const existed = existsSync2(file);
   let settings = {};
   if (existed) {
@@ -1244,10 +1251,14 @@ function runSetup(args2, fail2) {
   if (unknown !== void 0) fail2(`setup ${host}: unknown argument ${JSON.stringify(unknown)} (only --remove)`);
   const remove = flags.includes("--remove");
   if (host === "codex") return setupCodex(remove, fail2);
-  if (host === "claude" && !remove && !(process.env.PATH ?? "").split(delimiter).some((d) => d !== "" && existsSync2(join(d, "node")))) {
+  if (host === "agy") return setupJson(host, join(homedir(), ".gemini", "antigravity-cli", "settings.json"), remove, fail2);
+  if (!remove && !nodeOnPath(process.env.PATH ?? "", process.platform, (p) => existsSync2(p))) {
     console.log("warning: no node on PATH; the plugin's hooks need node on the PATH Claude Code starts with");
   }
-  setupJson(host, remove, fail2);
+  const home = join(homedir(), ".claude");
+  const dirs = [configDir("CLAUDE_CONFIG_DIR", home, fail2), home];
+  const real = (d) => existsSync2(d) ? realpathSync(d) : d;
+  for (const dir of dirs.filter((d, i) => i === 0 || real(d) !== real(dirs[0]))) setupJson(host, join(dir, "settings.json"), remove, fail2);
 }
 
 // src/hookstate.ts

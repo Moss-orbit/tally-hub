@@ -1,6 +1,6 @@
 import { accessSync, chmodSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { dirname, join, posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 
@@ -20,7 +20,7 @@ export const CODEX_ITEMS = [
 ];
 
 /** POSIX shell quoting; a plain path stays bare. */
-const sh = (s: string) => (/^[\w./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+const sh = (s: string) => (/^[\w./:-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 
 /**
  * The statusLine command for Claude Code or agy; both run it through a shell. Run from Claude Code's plugin
@@ -29,15 +29,28 @@ const sh = (s: string) => (/^[\w./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''
  * it runs this bundle. The folders are listed by the shell's glob, not ls, so ls colour settings cannot leak in;
  * with no version left the glob stays literal, so node fails on that path rather than on one in the cwd.
  */
-function statusLineCommand(host: "claude" | "agy"): string {
-  const bundle = fileURLToPath(import.meta.url);
-  const node = process.execPath;
+export function statusLineCommandFor(host: "claude" | "agy", bundle: string, node: string, platform: string): string {
+  // spec setup_windows: Claude Code runs it through Git Bash on Windows, which takes C:/… paths
+  const slash = (p: string) => (platform === "win32" ? p.replace(/\\/g, "/") : p);
+  bundle = slash(bundle);
+  node = slash(node);
   const cached = host === "claude" ? bundle.match(/^(.*\/plugins\/cache\/[^/]+\/[^/]+)\/[^/]+\/dist\/tally-hub\.js$/) : null;
   if (!cached) return `${sh(node)} ${sh(bundle)}`;
   return (
     `d=$(printf '%s\\n' ${sh(cached[1])}/*/ | sort -V | tail -1); ` +
     `exec ${sh(node)} "\${d}dist/tally-hub.js"`
   );
+}
+
+const statusLineCommand = (host: "claude" | "agy") =>
+  statusLineCommandFor(host, fileURLToPath(import.meta.url), process.execPath, process.platform);
+
+/** spec setup_claude / setup_windows: whether a `node` the plugin's hooks can start is on this PATH. */
+export function nodeOnPath(pathEnv: string, platform: string, isFile: (p: string) => boolean): boolean {
+  const sep = platform === "win32" ? ";" : ":";
+  const name = platform === "win32" ? "node.exe" : "node";
+  const joinP = platform === "win32" ? win32.join : posix.join;
+  return pathEnv.split(sep).some((d) => d !== "" && isFile(joinP(d, name)));
 }
 
 const ours = (command: unknown) => typeof command === "string" && command.includes("tally-hub.js");
@@ -74,11 +87,7 @@ function configDir(variable: "CLAUDE_CONFIG_DIR" | "CODEX_HOME", fallback: strin
 }
 
 /** spec setup_claude / setup_agy / setup_remove / setup_errors: the statusLine in a JSON settings file. */
-function setupJson(host: "claude" | "agy", remove: boolean, fail: Fail): void {
-  const file =
-    host === "claude"
-      ? join(configDir("CLAUDE_CONFIG_DIR", join(homedir(), ".claude"), fail), "settings.json")
-      : join(homedir(), ".gemini", "antigravity-cli", "settings.json");
+function setupJson(host: "claude" | "agy", file: string, remove: boolean, fail: Fail): void {
   const existed = existsSync(file);
   let settings: Record<string, any> = {};
   if (existed) {
@@ -194,17 +203,16 @@ export function runSetup(args: string[], fail: Fail): void {
   if (unknown !== undefined) fail(`setup ${host}: unknown argument ${JSON.stringify(unknown)} (only --remove)`);
   const remove = flags.includes("--remove");
   if (host === "codex") return setupCodex(remove, fail);
-  if (host === "claude" && !remove && !(process.env.PATH ?? "").split(delimiter).some((d) => d !== "" && existsSync(join(d, "node")))) {
+  if (host === "agy") return setupJson(host, join(homedir(), ".gemini", "antigravity-cli", "settings.json"), remove, fail);
+  if (!remove && !nodeOnPath(process.env.PATH ?? "", process.platform, (p) => existsSync(p))) {
     // spec setup_claude: the plugin's hooks start `node` from Claude Code's PATH
     console.log("warning: no node on PATH; the plugin's hooks need node on the PATH Claude Code starts with");
   }
-  setupJson(host, remove, fail);
+  // spec setup_claude: with CLAUDE_CONFIG_DIR elsewhere (an Orca profile), ~/.claude/settings.json is written too:
+  // Orca rebuilds its profiles from it, and installs its own status line there when it has none
+  const home = join(homedir(), ".claude");
+  const dirs = [configDir("CLAUDE_CONFIG_DIR", home, fail), home];
+  const real = (d: string) => (existsSync(d) ? realpathSync(d) : d);
+  for (const dir of dirs.filter((d, i) => i === 0 || real(d) !== real(dirs[0]))) setupJson(host, join(dir, "settings.json"), remove, fail);
 }
 
-// stubs: replaced in the next commit
-export function statusLineCommandFor(host: "claude" | "agy", bundle: string, node: string, _platform: string): string {
-  return `${bundle}${host}${node}`;
-}
-export function nodeOnPath(_pathEnv: string, _platform: string, _isFile: (p: string) => boolean): boolean {
-  return false;
-}
