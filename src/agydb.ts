@@ -45,7 +45,7 @@ const stamp = (path: string) => {
 };
 
 /** node:sqlite, loaded on first use so a Node without it loses only this segment. */
-const loadSqlite = () => withoutSqliteWarning(() => createRequire(import.meta.url)("node:sqlite"));
+export const loadSqlite = (_load?: (id: string) => any) => createRequire(import.meta.url)("node:sqlite");
 
 /** Runs `load` with Node 22's "SQLite is an experimental feature" warning dropped; any other warning prints. */
 export function withoutSqliteWarning<T>(load: () => T): T {

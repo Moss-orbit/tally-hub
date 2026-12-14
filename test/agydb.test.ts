@@ -4,7 +4,7 @@ import { mkdtempSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { readAgyUsage, withoutSqliteWarning } from "../src/agydb.ts";
+import { loadSqlite, readAgyUsage, withoutSqliteWarning } from "../src/agydb.ts";
 
 // one gen_metadata row: 1 { 4 { 2 input 100, 3 output 50 }, 12 { 2 nanos 600_000_000 } }
 const ROW = Uint8Array.from([10, 14, 34, 4, 16, 100, 24, 50, 98, 6, 16, 128, 140, 141, 158, 2]);
@@ -39,6 +39,24 @@ test("agy_side_file: loading node:sqlite drops only its experimental warning", (
     assert.equal(out, 7);
     assert.deepEqual(seen, ["something else"]);
     assert.equal(process.emitWarning, spy); // restored afterwards
+  } finally {
+    process.emitWarning = emit;
+  }
+});
+
+test("agy_side_file: the real node:sqlite load goes through the warning filter", () => {
+  const seen: string[] = [];
+  const emit = process.emitWarning;
+  process.emitWarning = ((w: string | Error) => void seen.push(String(w))) as typeof process.emitWarning;
+  const marker = { DatabaseSync: class {} };
+  try {
+    const loaded = loadSqlite((id) => {
+      assert.equal(id, "node:sqlite");
+      process.emitWarning("SQLite is an experimental feature and might change at any time", "ExperimentalWarning");
+      return marker;
+    });
+    assert.equal(loaded, marker);
+    assert.deepEqual(seen, []);
   } finally {
     process.emitWarning = emit;
   }
