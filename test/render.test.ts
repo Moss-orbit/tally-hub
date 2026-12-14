@@ -428,3 +428,11 @@ test("agy_tokens: a request with output but no input shows no cache rate", () =>
   const agyUsage = { input: 0, output: 5, cacheRead: 0 };
   assert.equal(plain(render({ product: "antigravity" }, { ...noGit, agyUsage })), "Tokens 5  in 0  out 5");
 });
+
+test("cc_speed: a response without an output count shows no speed", () => {
+  const tail = [
+    entry({ type: "user", timestamp: tsAt(0), message: { content: "hi" } }),
+    entry({ type: "assistant", timestamp: tsAt(4), message: { id: "m", usage: {} } }),
+  ].join("\n");
+  assert.equal(plain(render({}, { ...noGit, transcriptTail: tail })), "");
+});

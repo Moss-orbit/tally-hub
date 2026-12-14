@@ -63,3 +63,18 @@ test("agy_side_file: readAgyUsage loads node:sqlite through the warning filter",
     process.emitWarning = emit;
   }
 });
+
+test("agy_side_file: the database closes even when the beforeClose seam throws", () => {
+  let closed = 0;
+  class Tracked extends sqlite.DatabaseSync {
+    close() {
+      closed++;
+      super.close();
+    }
+  }
+  assert.throws(
+    () => readAgyUsage(closedDb(), () => { throw new Error("boom"); }, () => ({ DatabaseSync: Tracked })),
+    /boom/,
+  );
+  assert.equal(closed, 1);
+});
