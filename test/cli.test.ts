@@ -209,6 +209,8 @@ test("duration: agy counts from its conversation database", () => {
   const agy = (id: string) => plain(run(JSON.stringify({ product: "antigravity", conversation_id: id }), env).stdout).trim();
   assert.equal(agy("c0ffee"), "0m");
   assert.equal(agy("unknown"), "");
+  // side_files: a conversation with no database yet is silent
+  assert.equal(run(JSON.stringify({ product: "antigravity", conversation_id: "unknown" }), env).stderr, "");
   writeFileSync(join(env.HOME!, ".gemini", "antigravity-cli", "outside.db"), "");
   assert.equal(agy("../outside"), "");
 });
@@ -379,4 +381,34 @@ test("agy_side_file: counts past 2^53 and nanos of a second or more are undecoda
   const nanos = agyRun(env, "c9");
   assert.equal(lastLine(nanos.stdout), "Tokens 130k  in 125k  out 5k");
   assert.match(nanos.stderr, /agy conversation database.*gen_metadata/);
+});
+
+test("agy_side_file: truncated fixed fields, unknown wire types and non-blob data are undecodable", () => {
+  const env = sandbox();
+  const usage = [...field(2, 100), ...field(3, 50)];
+  const cases: [string, (Uint8Array | string | null)[]][] = [
+    ["t1", [Uint8Array.from([...genRaw(usage, field(2, 600_000_000)), 9, 1, 2])]], // fixed64 with 2 of its 8 bytes
+    ["t2", [Uint8Array.from([...genRaw(usage, field(2, 600_000_000)), 3 * 8 + 3])]], // wire type 3 (a group start)
+    ["t3", ["not a blob"]],
+  ];
+  for (const [id, rows] of cases) {
+    const conv = join(env.HOME!, ".gemini", "antigravity-cli", "conversations");
+    mkdirSync(conv, { recursive: true });
+    const db = new DatabaseSync(join(conv, `${id}.db`));
+    db.exec("CREATE TABLE gen_metadata (idx integer PRIMARY KEY, data blob)");
+    rows.forEach((data, idx) => db.prepare("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)").run(idx, data));
+    db.close();
+    const r = agyRun(env, id);
+    assert.equal(lastLine(r.stdout), "Tokens 130k  in 125k  out 5k", id);
+    assert.match(r.stderr, /agy conversation database.*gen_metadata row 0/, id);
+  }
+});
+
+test("agy_tokens: a fixed64 field is skipped whole, so the fields after it still decode", () => {
+  const env = sandbox();
+  const fixed64 = [1 * 8 + 1, 1, 2, 3, 4, 5, 6, 7, 8]; // field 1, wire type 1, eight bytes
+  agyDb(env.HOME!, "f1", [genRaw([...fixed64, ...field(2, 2842), ...field(3, 205), ...field(5, 187_891)], field(2, 690_000_000))]);
+  const r = agyRun(env, "f1");
+  assert.equal(r.stderr, "");
+  assert.equal(lastLine(r.stdout), "Tokens 191k  in 191k (98% cached)  out 205 • 297 tok/s");
 });

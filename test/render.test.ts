@@ -423,3 +423,8 @@ test("agy_speed: a generation under 0.5s, or none recorded, shows no speed", () 
   assert.equal(usage(undefined), "Tokens 1.1k  in 1k (90% cached)  out 50");
   assert.equal(usage(0.5), "Tokens 1.1k  in 1k (90% cached)  out 50 • 100 tok/s");
 });
+
+test("agy_tokens: a request with output but no input shows no cache rate", () => {
+  const agyUsage = { input: 0, output: 5, cacheRead: 0 };
+  assert.equal(plain(render({ product: "antigravity" }, { ...noGit, agyUsage })), "Tokens 5  in 0  out 5");
+});
