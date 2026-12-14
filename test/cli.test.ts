@@ -282,20 +282,22 @@ test("git_safety: git output over the 32 MiB cap stops the HUD with the error", 
   assert.match(r.stderr, /ENOBUFS/);
 });
 
-// gen_metadata rows as agy writes them: field 1 holds usage (4: 2 input, 3 output, 5 cache read) and the
-// generation time (12: a Duration of 1 seconds, 2 nanos).
+// gen_metadata rows encoded as agy writes them: fields 2 and 3 come before field 1, which holds usage
+// (4: 2 input, 3 output, 5 cache read) and the generation time (12: a Duration of 1 seconds, 2 nanos).
+// Like protobuf, a zero value is left out, so a Duration under a second has no seconds field.
 const varint = (n: number): number[] => (n < 128 ? [n] : [(n & 127) | 128, ...varint(Math.floor(n / 128))]);
 const field = (f: number, v: number | number[]): number[] =>
-  typeof v === "number" ? [...varint(f * 8), ...varint(v)] : [...varint(f * 8 + 2), ...varint(v.length), ...v];
+  typeof v === "number" ? (v === 0 ? [] : [...varint(f * 8), ...varint(v)]) : [...varint(f * 8 + 2), ...varint(v.length), ...v];
+const genRaw = (usage: number[], gen: number[]) =>
+  Uint8Array.from([...field(2, [8, 1]), ...field(3, [8, 2]), ...field(1, [...field(4, usage), ...field(12, gen)])]);
 const genRow = (input: number, output: number, cacheRead: number, genSec: number) =>
-  Uint8Array.from(field(1, [
-    ...field(4, [...field(2, input), ...field(3, output), ...field(5, cacheRead)]),
-    ...field(12, [...field(1, Math.floor(genSec)), ...field(2, Math.round((genSec % 1) * 1e9))]),
-  ]));
+  genRaw([...field(2, input), ...field(3, output), ...field(5, cacheRead)],
+    [...field(1, Math.floor(genSec)), ...field(2, Math.round((genSec % 1) * 1e9))]);
 const agyDb = (home: string, id: string, rows: Uint8Array[]) => {
   const conv = join(home, ".gemini", "antigravity-cli", "conversations");
   mkdirSync(conv, { recursive: true });
   const db = new DatabaseSync(join(conv, `${id}.db`));
+  db.exec("PRAGMA journal_mode=WAL"); // as agy keeps them; closing removes -wal and -shm
   db.exec("CREATE TABLE gen_metadata (idx integer PRIMARY KEY, data blob, size integer NOT NULL DEFAULT 0)");
   rows.forEach((data, idx) => db.prepare("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)").run(idx, data));
   db.close();
@@ -336,4 +338,45 @@ test("agy_side_file: an unreadable or corrupt database keeps the payload totals 
   assert.equal(torn.status, 0);
   assert.equal(lastLine(torn.stdout), "Tokens 130k  in 125k  out 5k");
   assert.match(torn.stderr, /agy conversation database.*gen_metadata/);
+});
+
+test("agy_tokens: the newest row with output counts however many empty rows follow it", () => {
+  const env = sandbox();
+  agyDb(env.HOME!, "c5", [genRow(2842, 205, 187_891, 0.69), ...Array.from({ length: 9 }, () => genRow(9, 0, 100, 0))]);
+  assert.equal(lastLine(agyRun(env, "c5").stdout), "Tokens 191k  in 191k (98% cached)  out 205 • 297 tok/s");
+});
+
+test("agy_side_file: reading a closed conversation leaves no -wal or -shm behind", () => {
+  const env = sandbox();
+  const db = agyDb(env.HOME!, "c6", [genRow(2842, 205, 187_891, 0.69)]);
+  const sidecars = () => ["-wal", "-shm"].filter((x) => existsSync(db + x));
+  assert.deepEqual(sidecars(), []);
+  assert.equal(lastLine(agyRun(env, "c6").stdout), "Tokens 191k  in 191k (98% cached)  out 205 • 297 tok/s");
+  assert.deepEqual(sidecars(), []);
+});
+
+test("agy_tokens: a conversation agy is writing is read through its WAL", () => {
+  const env = sandbox();
+  const path = agyDb(env.HOME!, "c7", []);
+  const agy = new DatabaseSync(path); // stays open like agy, so -wal and -shm exist and hold the row
+  agy.prepare("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)").run(0, genRow(2842, 205, 187_891, 0.69));
+  try {
+    const r = agyRun(env, "c7");
+    assert.equal(r.stderr, "");
+    assert.equal(lastLine(r.stdout), "Tokens 191k  in 191k (98% cached)  out 205 • 297 tok/s");
+  } finally {
+    agy.close();
+  }
+});
+
+test("agy_side_file: counts past 2^53 and nanos of a second or more are undecodable, not shown", () => {
+  const env = sandbox();
+  agyDb(env.HOME!, "c8", [genRaw([...field(2, 2 ** 54 + 1), ...field(3, 50)], [...field(2, 500_000_000)])]);
+  const huge = agyRun(env, "c8");
+  assert.equal(lastLine(huge.stdout), "Tokens 130k  in 125k  out 5k");
+  assert.match(huge.stderr, /agy conversation database.*gen_metadata/);
+  agyDb(env.HOME!, "c9", [genRaw([...field(2, 100), ...field(3, 50)], [...field(2, 3_000_000_000)])]);
+  const nanos = agyRun(env, "c9");
+  assert.equal(lastLine(nanos.stdout), "Tokens 130k  in 125k  out 5k");
+  assert.match(nanos.stderr, /agy conversation database.*gen_metadata/);
 });
