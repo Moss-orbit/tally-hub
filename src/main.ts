@@ -33,4 +33,4 @@ try {
 }
 if (typeof payload !== "object" || payload === null || Array.isArray(payload)) fail("expected a JSON object");
 const cwd = payload?.workspace?.current_dir ?? payload?.cwd ?? process.cwd();
-process.stdout.write(render(payload, { now: new Date(), git: readGit(cwd) }) + "\n");
+process.stdout.write(render(payload, { now: new Date(), git: readGit(cwd), icons: true }) + "\n");

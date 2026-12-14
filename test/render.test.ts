@@ -152,7 +152,7 @@ test("missing_fields: unreadable or absent reset times and buckets are not inven
   assert.equal(cc({ used_percentage: 50 }), "Usage 5h █████░░░░░ 50%");
   const agy = (quota: object) => plain(render({ product: "antigravity", model: { display_name: "Gemini 4" }, quota }, noGit));
   assert.equal(agy({ "gemini-5h": { remaining_fraction: 0.5, reset_time: "soon" } }), "4\nUsage 5h █████░░░░░ 50%");
-  assert.equal(agy({ "gemini-5h": { reset_time: iso(60) }, "gemini-weekly": { remaining_fraction: 0.5 } }), "4\nUsage 5h █████░░░░░ 50%");
+  assert.equal(agy({ "gemini-5h": { reset_time: iso(60) }, "gemini-weekly": { remaining_fraction: 0.5 } }), "4\nUsage Weekly █████░░░░░ 50%");
 });
 
 const fullCc = {

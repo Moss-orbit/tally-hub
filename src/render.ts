@@ -1,5 +1,29 @@
 export type Git = { branch: string; dirty: boolean } | null;
-export type Env = { now: Date; git: Git };
+export type Env = {
+  now: Date;
+  git: Git;
+  icons: boolean;
+  /** Parsed $CLAUDE_CONFIG_DIR/.claude.json, for the plan. */
+  claudeConfig?: unknown;
+  /** State written by `tally-hub hook` for this session. */
+  state?: string;
+  /** Creation time of the agy conversation database. */
+  agyStartedAt?: Date;
+  /** The last bytes of the Claude Code transcript, for TTFT and speed. */
+  transcriptTail?: string;
+};
+
+const ICON = {
+  model: "\uF4BC",
+  plan: "\uF005",
+  dir: "\uF07B",
+  branch: "\uE725",
+  state: "\uF0E7",
+  cost: "\uF0D6",
+  duration: "\uF252",
+  fiveHour: "\uF017",
+  weekly: "\uF073",
+};
 
 type Window = { usedPct: number; resetAt?: Date };
 type Hud = {
@@ -8,6 +32,9 @@ type Hud = {
   state?: string;
   dir?: string;
   cost?: number;
+  durationSec?: number;
+  tokens?: { input: number; output: number; cachedPct?: number };
+  timing?: { ttftSec: number; tokPerSec?: number };
   context?: { usedPct: number; used?: number; size?: number };
   fiveHour?: Window;
   weekly?: Window;
@@ -28,7 +55,62 @@ function contextOf(p: Json): Hud["context"] {
   return { usedPct, used: num(p.context_window?.total_input_tokens), size: num(p.context_window?.context_window_size) };
 }
 
-function fromClaude(p: Json): Hud {
+const ORG_PLAN: Record<string, string> = {
+  claude_pro: "Pro",
+  claude_max: "Max",
+  claude_team: "Team",
+  claude_enterprise: "Enterprise",
+};
+
+function claudePlan(config: Json): string | undefined {
+  const account = config?.oauthAccount;
+  const max = str(account?.userRateLimitTier)?.match(/max_(\d+x)/);
+  if (max) return `Max ${max[1]}`;
+  return ORG_PLAN[str(account?.organizationType) ?? ""];
+}
+
+function claudeTokens(p: Json): Hud["tokens"] {
+  const u = p.context_window?.current_usage;
+  const fresh = num(u?.input_tokens);
+  const created = num(u?.cache_creation_input_tokens);
+  const read = num(u?.cache_read_input_tokens);
+  const output = num(u?.output_tokens);
+  if (fresh === undefined || created === undefined || read === undefined || output === undefined) return undefined;
+  const input = fresh + created + read;
+  return { input, output, cachedPct: input > 0 ? (read / input) * 100 : undefined };
+}
+
+/**
+ * TTFT and speed of the latest response in a transcript tail. Each content block of a response is
+ * its own entry, stamped when the block completes; the request starts at the user / tool_result
+ * entry before the response's first entry. Speed counts from the request start, TTFT included.
+ */
+function transcriptTiming(tail: string | undefined): Hud["timing"] {
+  if (!tail) return undefined;
+  const entries: Json[] = [];
+  for (const line of tail.split("\n")) {
+    try {
+      const e = JSON.parse(line);
+      if ((e?.type === "user" || e?.type === "assistant") && !e.isSidechain && str(e.timestamp)) entries.push(e);
+    } catch {
+      // ponytail: the tail starts mid-line and the host may be appending; unparseable lines carry no timing.
+    }
+  }
+  const last = [...entries].reverse().find((e) => e.type === "assistant" && str(e.message?.id));
+  if (!last) return undefined;
+  const id = last.message.id;
+  const first = entries.findIndex((e) => e.type === "assistant" && e.message?.id === id);
+  const start = entries.slice(0, first).reverse().find((e) => e.type === "user");
+  if (!start) return undefined;
+  const t0 = Date.parse(start.timestamp);
+  const ttftSec = (Date.parse(entries[first].timestamp) - t0) / 1000;
+  const spanSec = (Date.parse(last.timestamp) - t0) / 1000;
+  if (!Number.isFinite(ttftSec) || ttftSec < 0) return undefined;
+  const output = num(last.message?.usage?.output_tokens);
+  return { ttftSec, tokPerSec: output !== undefined && spanSec >= 0.5 ? output / spanSec : undefined };
+}
+
+function fromClaude(p: Json, env: Env): Hud {
   const ccWindow = (w: Json): Window | undefined => {
     const usedPct = num(w?.used_percentage);
     if (usedPct === undefined) return undefined;
@@ -38,15 +120,20 @@ function fromClaude(p: Json): Hud {
   return {
     // "Opus 4.5 (1M context)" -> "Opus 4.5"
     model: str(p.model?.display_name)?.replace(/\s*\([^)]*context\)\s*$/i, ""),
+    plan: claudePlan(env.claudeConfig),
+    state: env.state,
     dir: workspaceDir(p),
     cost: num(p.cost?.total_cost_usd),
+    durationSec: num(p.cost?.total_duration_ms) === undefined ? undefined : p.cost.total_duration_ms / 1000,
+    tokens: claudeTokens(p),
+    timing: transcriptTiming(env.transcriptTail),
     context: contextOf(p),
     fiveHour: ccWindow(p.rate_limits?.five_hour),
     weekly: ccWindow(p.rate_limits?.seven_day),
   };
 }
 
-function fromAgy(p: Json): Hud {
+function fromAgy(p: Json, env: Env): Hud {
   const model = str(p.model?.display_name);
   // Orchestrator models plan and execute on Gemini, so only named third-party models use the 3p buckets.
   const family = model && /claude|gpt|oss/i.test(model) ? "3p" : "gemini";
@@ -63,10 +150,18 @@ function fromAgy(p: Json): Hud {
     plan: str(p.plan_tier)?.replace(/^Google AI /, ""),
     state: state && state[0].toUpperCase() + state.slice(1),
     dir: workspaceDir(p),
+    durationSec: env.agyStartedAt && (env.now.getTime() - env.agyStartedAt.getTime()) / 1000,
+    tokens: agyTokens(p),
     context: contextOf(p),
     fiveHour: agyWindow(p.quota?.[`${family}-5h`]),
     weekly: agyWindow(p.quota?.[`${family}-weekly`]),
   };
+}
+
+function agyTokens(p: Json): Hud["tokens"] {
+  const input = num(p.context_window?.total_input_tokens);
+  const output = num(p.context_window?.total_output_tokens);
+  return input === undefined || output === undefined ? undefined : { input, output };
 }
 
 const basename = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
@@ -84,9 +179,8 @@ function bar(pct: number): string {
   return `\x1b[${color}m${"█".repeat(filled)}${"░".repeat(10 - filled)}\x1b[0m`;
 }
 
-function countdown(resetAt: Date, now: Date): string | undefined {
-  const s = Math.floor((resetAt.getTime() - now.getTime()) / 1000);
-  if (s <= 0) return undefined;
+function span(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
   const d = Math.floor(s / 86400);
   const h = Math.floor((s % 86400) / 3600);
   const m = Math.floor((s % 3600) / 60);
@@ -95,24 +189,31 @@ function countdown(resetAt: Date, now: Date): string | undefined {
   return `${m}m`;
 }
 
+function countdown(resetAt: Date, now: Date): string | undefined {
+  const s = (resetAt.getTime() - now.getTime()) / 1000;
+  return s < 1 ? undefined : span(s);
+}
+
 const pct = (n: number) => `${Math.round(n)}%`;
 
-function windowText(w: Window, now: Date): string {
+function windowText(label: string, w: Window, now: Date): string {
   const left = w.resetAt && countdown(w.resetAt, now);
-  return `${bar(w.usedPct)} ${pct(w.usedPct)}${left ? ` (↻ ${left})` : ""}`;
+  return `${label} ${bar(w.usedPct)} ${pct(w.usedPct)}${left ? ` (↻ ${left})` : ""}`;
 }
 
 export function render(payload: unknown, env: Env): string {
   const p = payload as Json;
-  const hud = p.product === "antigravity" ? fromAgy(p) : fromClaude(p);
+  const hud = p.product === "antigravity" ? fromAgy(p, env) : fromClaude(p, env);
+  const icon = (glyph: string, text: string) => (env.icons ? `${glyph} ${text}` : text);
 
   const identity: string[] = [];
-  const head = [hud.model, hud.plan].filter(Boolean).join(" | ");
+  const head = [hud.model && icon(ICON.model, hud.model), hud.plan && icon(ICON.plan, hud.plan)].filter(Boolean).join(" | ");
   if (head) identity.push(head);
-  if (hud.dir) identity.push(basename(hud.dir));
-  if (env.git) identity.push(env.git.branch + (env.git.dirty ? "*" : ""));
-  if (hud.state) identity.push(hud.state);
-  if (hud.cost !== undefined) identity.push(`$${hud.cost.toFixed(2)}`);
+  if (hud.dir) identity.push(icon(ICON.dir, basename(hud.dir)));
+  if (env.git) identity.push(icon(ICON.branch, env.git.branch + (env.git.dirty ? "*" : "")));
+  if (hud.state) identity.push(icon(ICON.state, hud.state));
+  if (hud.cost !== undefined) identity.push(icon(ICON.cost, `$${hud.cost.toFixed(2)}`));
+  if (hud.durationSec !== undefined) identity.push(icon(ICON.duration, span(hud.durationSec)));
 
   const usage: string[] = [];
   if (hud.context) {
@@ -120,8 +221,21 @@ export function render(payload: unknown, env: Env): string {
     const amounts = used !== undefined && size !== undefined ? ` (${tokens(used)}/${tokens(size)})` : "";
     usage.push(`Context ${bar(usedPct)} ${pct(usedPct)}${amounts}`);
   }
-  const quota = [hud.fiveHour, hud.weekly].filter((w): w is Window => w !== undefined);
-  if (quota.length) usage.push(`Usage ${quota.map((w) => windowText(w, env.now)).join(" | ")}`);
+  const windows: string[] = [];
+  if (hud.fiveHour) windows.push(windowText(env.icons ? ICON.fiveHour : "5h", hud.fiveHour, env.now));
+  if (hud.weekly) windows.push(windowText(env.icons ? ICON.weekly : "Weekly", hud.weekly, env.now));
+  if (windows.length) usage.push(`Usage ${windows.join(" | ")}`);
 
-  return [identity.join(" │ "), usage.join(" │ ")].filter(Boolean).join("\n");
+  const perf: string[] = [];
+  if (hud.tokens) {
+    const { input, output, cachedPct } = hud.tokens;
+    const cached = cachedPct === undefined ? "" : ` (${pct(cachedPct)} cached)`;
+    perf.push(`Tokens ${tokens(input + output)} [in ${tokens(input)}${cached} · out ${tokens(output)}]`);
+  }
+  if (hud.timing) {
+    perf.push(`TTFT ${hud.timing.ttftSec.toFixed(1)}s`);
+    if (hud.timing.tokPerSec !== undefined) perf.push(`${Math.round(hud.timing.tokPerSec)} tok/s`);
+  }
+
+  return [identity, usage, perf].map((line) => line.join(" │ ")).filter(Boolean).join("\n");
 }
