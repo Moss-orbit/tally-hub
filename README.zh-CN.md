@@ -6,16 +6,16 @@
 JSON，最多输出三行：
 
 ```
- Opus 5.5 |  Max 5x │  my-app │  main* │  Working │  $3.21 │  16m
-Context █████░░░░░ 48% (192k/1M) │ Usage  ███░░░░░░░ 25% (↻ 4h 11m) |  ██░░░░░░░░ 16% (↻ 4d 22h)
-Tokens 206k [in 205k (99% cached) · out 1.4k] │ TTFT 2.1s │ 86 tok/s
+ Opus 5.5 |  Team Premium │  my-app │  main* │  Working │  $3.21 │  16m
+Context █████░░░░░ 48% (192k/1M) │ Usage  ███░░░░░░░ 25% (↻ 4h 11m) |  ██░░░░░░░░ 16% (↻ 4d 22h)
+Tokens 206k [in 205k (99% cached) · out 1.4k] │ 86 tok/s
 ```
 
 agy 下：
 
 ```
- 3.5 Flash High |  Pro │  my-app │  main │  Idle │  42m
-Context █░░░░░░░░░ 12% (125k/1M) │ Usage  ████████░░ 82% (↻ 1h 52m) |  █░░░░░░░░░ 13% (↻ 4d 21h)
+ 3.5 Flash High |  Pro │  my-app │  main │  Idle │  42m
+Context █░░░░░░░░░ 12% (125k/1M) │ Usage  ████████░░ 82% (↻ 1h 52m) |  █░░░░░░░░░ 13% (↻ 4d 21h)
 Tokens 130k [in 125k · out 5k]
 ```
 
@@ -23,9 +23,9 @@ Tokens 130k [in 125k · out 5k]
 Nerd Font。没有的话加 `--no-icons`：
 
 ```
-Opus 5.5 | Max 5x │ my-app │ main* │ Working │ $3.21 │ 16m
+Opus 5.5 | Team Premium │ my-app │ main* │ Working │ $3.21 │ 16m
 Context █████░░░░░ 48% (192k/1M) │ Usage 5h ███░░░░░░░ 25% (↻ 4h 11m) | Weekly ██░░░░░░░░ 16% (↻ 4d 22h)
-Tokens 206k [in 205k (99% cached) · out 1.4k] │ TTFT 2.1s │ 86 tok/s
+Tokens 206k [in 205k (99% cached) · out 1.4k] │ 86 tok/s
 ```
 
 ## 显示什么
@@ -33,7 +33,7 @@ Tokens 206k [in 205k (99% cached) · out 1.4k] │ TTFT 2.1s │ 86 tok/s
 | 段 | Claude Code | agy |
 |---|---|---|
 | 模型 | `model.display_name`，去掉末尾的 `(… context)` | `model.display_name`，去掉 `Gemini ` / `Claude ` 前缀，拆掉括号 |
-| 套餐 | `.claude.json` 的 `oauthAccount`：限额档位里有 `max_5x` / `max_20x` 时显示 `Max 5x` / `Max 20x`，否则显示 `Pro` / `Max` / `Team` / `Enterprise` | `plan_tier`（`Google AI Pro` → `Pro`） |
+| 套餐 | `.claude.json` 的 `oauthAccount`：Max 组织在 `max_5x` / `max_20x` 档位显示 `Max 5x` / `Max 20x`，Team 组织在这类档位显示 `Team Premium`，否则显示 `Pro` / `Max` / `Team` / `Enterprise` | `plan_tier`（`Google AI Pro` → `Pro`） |
 | 目录 | `workspace.current_dir`，没有时用 `cwd` | 同左 |
 | 分支 | `git status`，有未提交改动时加 `*` | 同左 |
 | 状态 | 由 `tally-hub hook` 写入（见下文）：`Working` / `Tool` / `Idle` | `agent_state`（`tool_use` → `Tool use`） |
@@ -42,22 +42,26 @@ Tokens 206k [in 205k (99% cached) · out 1.4k] │ TTFT 2.1s │ 86 tok/s
 | Context | `context_window.used_percentage`；括号里是 `total_input_tokens / context_window_size` | 同左 |
 | Usage（5h / 周） | `rate_limits.five_hour` / `seven_day` | `quota.gemini-5h` / `gemini-weekly`；模型名含 claude、gpt 或 oss 的读 `3p-*` |
 | Tokens | 最近一次请求的 `context_window.current_usage` | `total_input_tokens` / `total_output_tokens` |
-| TTFT、速度 | 从 transcript 最后 256 KiB 估算 | — |
+| 速度 | 从 transcript 最后 256 KiB 估算 | — |
 
 - 拿不到数据的段直接省略，不造数。
 - Usage 一律显示**已用**百分比，agy 的 `remaining_fraction` 会换算。
 - 进度条 10 格，按显示出来的整数百分比上色：低于 70% 绿，70% 起黄，90% 起红。
 - Context 的百分比用宿主自己给的。Claude Code 从 2.1.336 起按自动压缩窗口计算，所以它可能比括号里的
   `已用 / 窗口` 更高。
-- TTFT 是从请求（user 或 tool_result 条目）到最近一次回复第一个条目的时间。速度是这次回复的输出 token 数除以
-  从请求到它最后一个条目的时间，包含 TTFT；不足 0.5 秒不显示速度。两者都是按 transcript 时间戳估算的。
+- 速度是最近一次回复的输出 token 数，除以从请求（user 或 tool_result 条目）到这次回复最后一个条目的时间；不足
+  0.5 秒不显示。这是估算值：transcript 在每个内容块写完时才记时间，给不出首 token 的时间，所以 HUD 不显示 TTFT。
+  Claude Code 自己写的 API 报错条目会被跳过。
+- 可选的本地文件（transcript、`.claude.json`、hook 状态、agy 会话数据库）不存在时，只是省略对应的段。存在但读不了
+  或解析不了时，同样省略那一段，并把原因写到 stderr；status line 其余部分照常显示。
 - `↻` 倒计时和时长只在宿主重绘 status line 时更新。
 
 ### git
 
 分支来自在 payload 目录里执行的 `git status --porcelain=v2 --branch`。它带 `GIT_OPTIONAL_LOCKS=0` 运行，不会和同时
 进行的 commit 抢 `.git/index.lock`；超过 300 ms 直接结束进程。git 不存在、太慢或拒绝执行（不是仓库、仓库属于别的
-用户）时不显示分支，其他错误会报到 stderr。在 Windows 上只从 `PATH` 里查找 git，工作区里的 `git.exe` 不会被执行。
+用户）或崩溃时不显示分支。其他错误（比如工作目录其实是个文件）会让 HUD 停止：什么都不输出，错误写到 stderr，
+退出码 1。在 Windows 上只从 `PATH` 里查找 git，工作区里的 `git.exe` 不会被执行。
 
 ## 安装
 
@@ -83,12 +87,16 @@ git clone <repo> ~/tally-hub
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
     "PreToolUse": [{ "matcher": "", "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
     "PostToolUse": [{ "matcher": "", "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
-    "Stop": [{ "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }]
+    "PostToolUseFailure": [{ "matcher": "", "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
+    "Interrupt": [{ "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
+    "StopFailure": [{ "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }]
   }
 }
 ```
 
-只有状态段需要这些 hooks。它们在 `$XDG_CACHE_HOME/tally-hub/state/`（默认 `~/.cache/tally-hub/state/`）下每个会话写
+只有状态段需要这些 hooks。`Interrupt` 和 `StopFailure` 需要 Claude Code 2.1.335 或更新版本；没有它们的话，按 Esc
+或遇到 API 报错后，状态可能一直停在 `Working`，直到下一次提交。这些 hooks 在 `$XDG_CACHE_HOME/tally-hub/state/`（默认 `~/.cache/tally-hub/state/`）下每个会话写
 一个小文件。这些事件上已经有别的 hook 的话，把 tally-hub 这一项加在旁边即可。
 
 ### agy
@@ -131,4 +139,5 @@ npm run build   # 只打包 dist/tally-hub.js
 
 - agy 的缓存率、TTFT 和速度（数据在 agy 的 SQLite 会话数据库里）
 - 会话名，配置计数（CLAUDE.md、MCP 服务器、hooks）
+- 清理旧的 hook 状态文件（每个会话一个小文件）
 - 按终端宽度截断，配置文件

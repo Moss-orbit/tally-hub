@@ -6,16 +6,16 @@ A status line HUD for **Claude Code** and **agy** (Antigravity CLI). It reads th
 the status line command and prints up to three lines:
 
 ```
- Opus 5.5 |  Max 5x │  my-app │  main* │  Working │  $3.21 │  16m
-Context █████░░░░░ 48% (192k/1M) │ Usage  ███░░░░░░░ 25% (↻ 4h 11m) |  ██░░░░░░░░ 16% (↻ 4d 22h)
-Tokens 206k [in 205k (99% cached) · out 1.4k] │ TTFT 2.1s │ 86 tok/s
+ Opus 5.5 |  Team Premium │  my-app │  main* │  Working │  $3.21 │  16m
+Context █████░░░░░ 48% (192k/1M) │ Usage  ███░░░░░░░ 25% (↻ 4h 11m) |  ██░░░░░░░░ 16% (↻ 4d 22h)
+Tokens 206k [in 205k (99% cached) · out 1.4k] │ 86 tok/s
 ```
 
 Under agy:
 
 ```
- 3.5 Flash High |  Pro │  my-app │  main │  Idle │  42m
-Context █░░░░░░░░░ 12% (125k/1M) │ Usage  ████████░░ 82% (↻ 1h 52m) |  █░░░░░░░░░ 13% (↻ 4d 21h)
+ 3.5 Flash High |  Pro │  my-app │  main │  Idle │  42m
+Context █░░░░░░░░░ 12% (125k/1M) │ Usage  ████████░░ 82% (↻ 1h 52m) |  █░░░░░░░░░ 13% (↻ 4d 21h)
 Tokens 130k [in 125k · out 5k]
 ```
 
@@ -23,9 +23,9 @@ The icons are [Nerd Font](https://www.nerdfonts.com/) glyphs. Ghostty, WezTerm a
 terminals need a Nerd Font set as the terminal font. Without one, add `--no-icons`:
 
 ```
-Opus 5.5 | Max 5x │ my-app │ main* │ Working │ $3.21 │ 16m
+Opus 5.5 | Team Premium │ my-app │ main* │ Working │ $3.21 │ 16m
 Context █████░░░░░ 48% (192k/1M) │ Usage 5h ███░░░░░░░ 25% (↻ 4h 11m) | Weekly ██░░░░░░░░ 16% (↻ 4d 22h)
-Tokens 206k [in 205k (99% cached) · out 1.4k] │ TTFT 2.1s │ 86 tok/s
+Tokens 206k [in 205k (99% cached) · out 1.4k] │ 86 tok/s
 ```
 
 ## What it shows
@@ -33,7 +33,7 @@ Tokens 206k [in 205k (99% cached) · out 1.4k] │ TTFT 2.1s │ 86 tok/s
 | Segment | Claude Code | agy |
 |---|---|---|
 | Model | `model.display_name`, without a trailing `(… context)` | `model.display_name`, without the `Gemini ` / `Claude ` prefix, parentheses unwrapped |
-| Plan | `.claude.json` → `oauthAccount`: `Max 5x` / `Max 20x` from the rate-limit tier, else `Pro` / `Max` / `Team` / `Enterprise` | `plan_tier` (`Google AI Pro` → `Pro`) |
+| Plan | `.claude.json` → `oauthAccount`: a Max org on a `max_5x` / `max_20x` tier is `Max 5x` / `Max 20x`, a team org on one is `Team Premium`, else `Pro` / `Max` / `Team` / `Enterprise` | `plan_tier` (`Google AI Pro` → `Pro`) |
 | Directory | `workspace.current_dir`, else `cwd` | same |
 | Branch | `git status`; `*` when anything is uncommitted | same |
 | State | written by the `tally-hub hook` hooks (see below): `Working` / `Tool` / `Idle` | `agent_state` (`tool_use` → `Tool use`) |
@@ -42,24 +42,29 @@ Tokens 206k [in 205k (99% cached) · out 1.4k] │ TTFT 2.1s │ 86 tok/s
 | Context | `context_window.used_percentage`; in brackets `total_input_tokens / context_window_size` | same |
 | Usage, 5h and weekly | `rate_limits.five_hour` / `seven_day` | `quota.gemini-5h` / `gemini-weekly`; models named claude, gpt or oss read `3p-*` |
 | Tokens | `context_window.current_usage` of the latest request | `total_input_tokens` / `total_output_tokens` |
-| TTFT, speed | estimated from the last 256 KiB of the transcript | — |
+| Speed | estimated from the last 256 KiB of the transcript | — |
 
 - A segment whose data is missing is left out. Nothing is invented.
 - Usage shows the **used** percentage; agy's `remaining_fraction` is converted.
 - Bars have 10 cells: green below 70%, yellow from 70%, red from 90% of the displayed whole percent.
 - The Context percentage is the host's own. Since Claude Code 2.1.336 it is measured against the
   auto-compact window, so it can run ahead of the bracketed `used / window` figures.
-- TTFT is the time from the request (the user or tool-result entry) to the first entry of the latest
-  response. Speed is that response's output tokens divided by the time from the request to its last
-  entry, TTFT included; spans under 0.5 s show no speed. Both are estimates from transcript timestamps.
+- Speed is the latest response's output tokens divided by the time from the request (the user or
+  tool-result entry) to the response's last entry; spans under 0.5 s show no speed. It is an estimate:
+  the transcript stamps each content block when it completes, so it cannot give the time to the first
+  token, and the HUD shows no TTFT. Claude Code's own API-error notices are skipped.
+- An optional local file (the transcript, `.claude.json`, the hook state, agy's conversation database)
+  that is missing just leaves its segment out. One that exists but cannot be read or parsed also leaves
+  its segment out and writes the reason to stderr; the rest of the status line still renders.
 - `↻` countdowns and the duration only move when the host redraws the status line.
 
 ### git
 
 The branch comes from `git status --porcelain=v2 --branch` in the payload's directory. It runs with
 `GIT_OPTIONAL_LOCKS=0`, so it never takes `.git/index.lock` from a commit running at the same time, and it is
-killed after 300 ms. A missing git, a slow one, or a refusal (not a repository, dubious ownership) leaves
-the branch out. Any other failure is reported on stderr. On Windows git is looked up on `PATH` only, so a
+killed after 300 ms. A missing git, a slow one, a refusal (not a repository, dubious ownership) or a crash
+leaves the branch out. Any other failure (for example a working directory that is a file) stops the HUD:
+nothing is printed, the error goes to stderr and the exit code is 1. On Windows git is looked up on `PATH` only, so a
 `git.exe` inside the workspace never runs.
 
 ## Install
@@ -87,12 +92,17 @@ nvm may not be on `PATH`.
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
     "PreToolUse": [{ "matcher": "", "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
     "PostToolUse": [{ "matcher": "", "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
-    "Stop": [{ "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }]
+    "PostToolUseFailure": [{ "matcher": "", "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
+    "Interrupt": [{ "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }],
+    "StopFailure": [{ "hooks": [{ "type": "command", "command": "/absolute/path/to/node /Users/you/tally-hub/dist/tally-hub.js hook" }] }]
   }
 }
 ```
 
-The hooks are only needed for the State segment. They write one small file per session under
+The hooks are only needed for the State segment. `Interrupt` and `StopFailure` need Claude Code 2.1.335 or
+newer; without them the state can stay on `Working` after Esc or an API error until the next prompt. The
+hooks write one small file per session under
 `$XDG_CACHE_HOME/tally-hub/state/` (default `~/.cache/tally-hub/state/`). If you already have hooks for these
 events, add the tally-hub entry next to them.
 
@@ -137,4 +147,5 @@ npm run build   # bundle dist/tally-hub.js only
 
 - agy cache rate, TTFT and speed (they live in agy's SQLite conversation database)
 - Session name, config counts (CLAUDE.md, MCP servers, hooks)
+- Cleaning up old hook state files (one small file per session)
 - Truncating to the terminal width, a config file
