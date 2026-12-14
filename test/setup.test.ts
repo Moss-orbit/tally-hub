@@ -282,7 +282,6 @@ test("setup_codex: an inline or dotted tui table is refused, nothing written", (
 
 test("setup_codex: writes that would change any other value or break the file are refused, nothing written", () => {
   const cases = [
-    '[tui]\nstatus_line = [ # pick from /statusline ]\n  "model-with-reasoning",\n  "git-branch",\n]\n', // bracket in a comment
     '[tui]\nmatrix = [\n  [1, 2],\n]\nstatus_line = ["git-branch"]\n', // a continuation line starting with [
     '[tui]\n"status_line" = ["git-branch"]\n', // quoted key
     '["tui"]\nanimations = true\n', // quoted header
@@ -313,6 +312,8 @@ test("setup_codex: a commented header, a commented-out key and a later table's s
   };
   assert.equal(run('[tui] # display\ntheme = "dark"\n'), `[tui] # display\nstatus_line = ${CODEX_ITEMS}\ntheme = "dark"\n`);
   assert.equal(run('[tui]\n# status_line = ["git-branch"]\n'), `[tui]\nstatus_line = ${CODEX_ITEMS}\n# status_line = ["git-branch"]\n`);
+  // a bracket inside a comment does not end the array early
+  assert.equal(run('[tui]\nstatus_line = [ # pick from /statusline ]\n  "git-branch",\n]\nx = 1\n'), `[tui]\nstatus_line = ${CODEX_ITEMS}\nx = 1\n`);
   assert.equal(run('[tui]\ntheme = "dark"\n\n[profiles.work]\nstatus_line = "keep"\n'),
     `[tui]\nstatus_line = ${CODEX_ITEMS}\ntheme = "dark"\n\n[profiles.work]\nstatus_line = "keep"\n`);
 });

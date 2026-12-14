@@ -1,7 +1,8 @@
-import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parse as parseToml } from "smol-toml";
 
 type Fail = (reason: string) => never;
 
@@ -43,14 +44,19 @@ const ours = (command: unknown) => typeof command === "string" && command.includ
 
 const stamp = () => new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").replace(".", "-").slice(0, 19);
 
-/** Backs up, then writes through a symlink to its target, keeping the file's mode. */
-function save(file: string, existed: boolean, next: string): void {
+/** Backs up, then writes through a symlink to its target, keeping the file's mode; a read-only file is refused. */
+function save(file: string, existed: boolean, next: string, fail: Fail): void {
   if (!existed) {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, next);
     return;
   }
   const target = realpathSync(file);
+  try {
+    accessSync(target, constants.W_OK);
+  } catch {
+    fail(`${file} is read-only; nothing was written`);
+  }
   const backup = `${file}.bak-tally-hub-${stamp()}`;
   copyFileSync(target, backup, constants.COPYFILE_EXCL); // never replace an earlier backup
   console.log(`backup: ${backup}`);
@@ -98,23 +104,42 @@ function setupJson(host: "claude" | "agy", remove: boolean, fail: Fail): void {
     const kept = typeof current === "object" && current !== null && !Array.isArray(current) ? current : {};
     settings.statusLine = { ...kept, type: "command", command };
   }
-  save(file, existed, JSON.stringify(settings, null, 2) + "\n");
+  save(file, existed, JSON.stringify(settings, null, 2) + "\n", fail);
   console.log(`previous statusLine: ${previous ?? "none"}`);
   console.log(remove ? `${file}: statusLine removed` : `${file}: statusLine set to ${settings.statusLine.command}`);
 }
 
+/** JSON with object keys sorted, so two parsed TOML documents compare by meaning, not key order. */
+const canon = (v: unknown): string =>
+  JSON.stringify(v, (_k, x) =>
+    x && typeof x === "object" && !Array.isArray(x) && !(x instanceof Date)
+      ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]]))
+      : x,
+  );
+
 /**
- * spec setup_codex: `status_line` in config.toml's [tui] table. Only a [tui] header table is edited, line by
- * line, so every other byte stays; a tui written inline or dotted is refused rather than guessed at.
+ * spec setup_codex: `status_line` in config.toml's [tui] table. The edit is made line by line, so every other
+ * byte stays, then checked with a TOML parser: the edited file must parse and differ from the original in
+ * tui.status_line alone. Anything else (an odd layout the line edit misread) is refused, nothing written.
  */
 function setupCodex(remove: boolean, fail: Fail): void {
   const file = join(configDir("CODEX_HOME", join(homedir(), ".codex"), fail), "config.toml");
   const existed = existsSync(file);
   const text = existed ? readFileSync(file, "utf8") : "";
-  const lines = text.split("\n");
-  if (lines.some((l) => /^\s*tui\s*=/.test(l) || /^\s*tui\s*\./.test(l))) {
-    fail(`${file}: tui is written as an inline or dotted table; set [tui] status_line by hand, nothing was written`);
+  let before: Record<string, any>;
+  try {
+    before = parseToml(text);
+  } catch (e) {
+    fail(`${file} is not valid TOML (${(e as Error).message.split("\n")[0]}); nothing was written`);
   }
+  const currentList: unknown = before.tui?.status_line;
+  const mine = Array.isArray(currentList) && currentList.join("\n") === CODEX_ITEMS.join("\n");
+  const shown = currentList === undefined ? "none" : JSON.stringify(currentList);
+  if (remove && currentList === undefined) return void console.log(`${file}: no [tui] status_line to remove`);
+  if (remove && !mine) return void console.log(`${file}: the [tui] status_line is not tally-hub's, left as is: ${shown}`);
+  if (!remove && mine) return void console.log(`${file}: already set, nothing changed`);
+
+  const lines = text.split("\n");
   const header = lines.findIndex((l) => /^\s*\[\s*tui\s*\]\s*(#.*)?$/.test(l));
   let start = -1;
   let end = -1;
@@ -122,37 +147,33 @@ function setupCodex(remove: boolean, fail: Fail): void {
     const next = lines.findIndex((l, i) => i > header && /^\s*\[/.test(l));
     const stop = next < 0 ? lines.length : next;
     start = lines.findIndex((l, i) => i > header && i < stop && /^\s*status_line\s*=/.test(l));
-    if (start >= 0) {
-      let depth = 0;
-      for (end = start; end < stop; end++) {
-        depth += (lines[end].match(/\[/g) ?? []).length - (lines[end].match(/\]/g) ?? []).length;
-        if (depth <= 0) break;
-      }
-      if (end >= stop) fail(`${file}: [tui] status_line has no closing bracket; nothing was written`);
-    }
+    if (start >= 0) end = lines.findIndex((l, i) => i >= start && l.replace(/#.*/, "").includes("]"));
   }
-  const current = start >= 0 ? lines.slice(start, end + 1).join("\n") : undefined;
-  const items = current === undefined ? undefined : [...current.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
-  const mine = items !== undefined && items.join("\n") === CODEX_ITEMS.join("\n");
   const line = `status_line = [${CODEX_ITEMS.map((i) => `"${i}"`).join(", ")}]`;
-
   let next: string;
-  if (remove) {
-    if (current === undefined) return void console.log(`${file}: no [tui] status_line to remove`);
-    if (!mine) return void console.log(`${file}: the [tui] status_line is not tally-hub's, left as is: ${current}`);
-    next = [...lines.slice(0, start), ...lines.slice(end + 1)].join("\n");
-  } else if (mine) {
-    return void console.log(`${file}: already set, nothing changed`);
-  } else if (start >= 0) {
-    next = [...lines.slice(0, start), line, ...lines.slice(end + 1)].join("\n");
+  if (start >= 0 && end >= 0) {
+    next = [...lines.slice(0, start), ...(remove ? [] : [line]), ...lines.slice(end + 1)].join("\n");
   } else if (header >= 0) {
     next = [...lines.slice(0, header + 1), line, ...lines.slice(header + 1)].join("\n");
   } else {
     const base = text === "" || text.endsWith("\n") ? text : `${text}\n`;
     next = `${base}${base === "" ? "" : "\n"}[tui]\n${line}\n`;
   }
-  save(file, existed, next);
-  console.log(`previous [tui] status_line: ${current ?? "none"}`);
+
+  const expected = structuredClone(before);
+  if (remove) delete expected.tui.status_line;
+  else expected.tui = { ...(expected.tui ?? {}), status_line: CODEX_ITEMS };
+  let after: unknown;
+  try {
+    after = parseToml(next);
+  } catch {
+    after = undefined;
+  }
+  if (after === undefined || canon(after) !== canon(expected)) {
+    fail(`${file}: could not change [tui] status_line without breaking or changing anything else; set it by hand, nothing was written`);
+  }
+  save(file, existed, next, fail);
+  console.log(`previous [tui] status_line: ${shown}`);
   console.log(remove ? `${file}: [tui] status_line removed` : `${file}: [tui] ${line}`);
 }
 
