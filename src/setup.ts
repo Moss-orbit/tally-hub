@@ -265,3 +265,10 @@ export function runSetup(args: string[], fail: Fail): void {
 }
 
 
+
+// stub: replaced in the next commit
+export function replaceFile(target: string, text: string, _platform: string): void {
+  const tmp = `${target}.${process.pid}.tmp`;
+  writeFileSync(tmp, text);
+  renameSync(tmp, target);
+}

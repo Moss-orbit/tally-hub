@@ -5,7 +5,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { HOOK_STATE } from "../src/hookstate.ts";
-import { nodeOnPath, settingsKey, statusLineCommandFor } from "../src/setup.ts";
+import { nodeOnPath, replaceFile, settingsKey, statusLineCommandFor } from "../src/setup.ts";
 
 const BIN = join(import.meta.dirname, "..", "dist", "tally-hub.js");
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "tally-hub-setup-")));
@@ -501,17 +501,17 @@ test("setup_claude: CLAUDE_CONFIG_DIR spelling ~/.claude with a trailing slash, 
 });
 
 test("setup_claude: a read-only base file, or a base folder no backup can go into, leaves the profile untouched", () => {
-  for (const lock of ["file", "folder"] as const) {
+  for (const lock of ["file", "folder", "folder, no file yet"] as const) {
     const env: NodeJS.ProcessEnv = { ...sandbox(), CLAUDE_CONFIG_DIR: tmp() };
     const profile = join(env.CLAUDE_CONFIG_DIR!, "settings.json");
     writeFileSync(profile, '{"theme":"dark"}');
     const baseDir = join(env.HOME!, ".claude");
     mkdirSync(baseDir, { recursive: true });
-    writeFileSync(join(baseDir, "settings.json"), "{}");
+    if (lock !== "folder, no file yet") writeFileSync(join(baseDir, "settings.json"), "{}");
     chmodSync(lock === "file" ? join(baseDir, "settings.json") : baseDir, 0o555);
     const r = setup(env, ["claude"]);
     chmodSync(baseDir, 0o755);
-    chmodSync(join(baseDir, "settings.json"), 0o644);
+    if (lock !== "folder, no file yet") chmodSync(join(baseDir, "settings.json"), 0o644);
     assert.equal(r.status, 1, lock);
     assert.match(r.stderr, /^tally-hub: .*\.claude.* (is read-only|cannot be written)/, lock);
     assert.equal(readFileSync(profile, "utf8"), '{"theme":"dark"}', lock);
@@ -534,4 +534,48 @@ test("setup_claude: a profile settings.json that links to ~/.claude/settings.jso
 test("setup_windows: settings files are one file regardless of letter case on Windows only", () => {
   assert.equal(settingsKey("C:\\Users\\Me\\.claude\\settings.json", "win32"), settingsKey("c:\\users\\me\\.claude\\settings.json", "win32"));
   assert.notEqual(settingsKey("/home/Me/.claude/settings.json", "linux"), settingsKey("/home/me/.claude/settings.json", "linux"));
+});
+
+test("setup_claude: a base settings.json linked into a writable folder, inside a read-only ~/.claude, leaves the profile untouched", () => {
+  const env: NodeJS.ProcessEnv = { ...sandbox(), CLAUDE_CONFIG_DIR: tmp() };
+  const profile = join(env.CLAUDE_CONFIG_DIR!, "settings.json");
+  writeFileSync(profile, '{"theme":"dark"}');
+  const dots = join(tmp(), "settings.json");
+  writeFileSync(dots, "{}");
+  const baseDir = join(env.HOME!, ".claude");
+  mkdirSync(baseDir, { recursive: true });
+  symlinkSync(dots, join(baseDir, "settings.json"));
+  chmodSync(baseDir, 0o555);
+  const r = setup(env, ["claude"]);
+  chmodSync(baseDir, 0o755);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /^tally-hub: .*\.claude.*cannot be written/);
+  assert.equal(readFileSync(profile, "utf8"), '{"theme":"dark"}');
+});
+
+test("setup_claude: a relative CLAUDE_CONFIG_DIR, or one spelt in another letter case, that is ~/.claude is handled once", () => {
+  const env = sandbox();
+  mkdirSync(join(env.HOME!, ".claude"));
+  const relative = spawnSync(process.execPath, [BIN, "setup", "claude"], { env: { ...env, CLAUDE_CONFIG_DIR: ".claude" }, cwd: env.HOME, encoding: "utf8" });
+  assert.equal(relative.status, 0, relative.stderr);
+  assert.equal((relative.stdout.match(/settings\.json: /g) ?? []).length, 1);
+  if (existsSync(join(env.HOME!, ".CLAUDE"))) { // a case-insensitive volume, as macOS and Windows use by default
+    const upper = setup({ ...env, CLAUDE_CONFIG_DIR: join(env.HOME!, ".CLAUDE") }, ["claude", "--remove"]);
+    assert.equal(upper.status, 0, upper.stderr);
+    assert.equal((upper.stdout.match(/settings\.json: /g) ?? []).length, 1);
+  }
+});
+
+test("setup_windows: on Windows a settings file is rewritten in place (no rename over a file others hold open)", () => {
+  const dir = tmp();
+  const file = join(dir, "settings.json");
+  writeFileSync(file, "{}");
+  const before = statSync(file).ino;
+  replaceFile(file, '{"a":1}', "win32");
+  assert.equal(readFileSync(file, "utf8"), '{"a":1}');
+  assert.equal(statSync(file).ino, before);
+  replaceFile(file, '{"a":2}', "darwin"); // elsewhere: a temp file renamed over it, never half-written
+  assert.equal(readFileSync(file, "utf8"), '{"a":2}');
+  assert.notEqual(statSync(file).ino, before);
+  assert.deepEqual(readdirSync(dir), ["settings.json"]);
 });
