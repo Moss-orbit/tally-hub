@@ -242,7 +242,7 @@ function render(payload, env) {
 import { createRequire } from "node:module";
 import { existsSync, statSync as statSync2 } from "node:fs";
 import { pathToFileURL } from "node:url";
-function readAgyUsage(dbPath) {
+function readAgyUsage(dbPath, _beforeClose) {
   const before = stamp(dbPath);
   const live = existsSync(`${dbPath}-wal`) && existsSync(`${dbPath}-shm`);
   const url = pathToFileURL(dbPath);

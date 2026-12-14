@@ -412,3 +412,20 @@ test("agy_tokens: a fixed64 field is skipped whole, so the fields after it still
   assert.equal(r.stderr, "");
   assert.equal(lastLine(r.stdout), "Tokens 191k  in 191k (98% cached)  out 205 • 297 tok/s");
 });
+
+test("agy_side_file: a -wal without its -shm is a half-cleaned state, not read", () => {
+  const env = sandbox();
+  const db = agyDb(env.HOME!, "w1", [genRow(2842, 205, 187_891, 0.69)]);
+  writeFileSync(`${db}-wal`, "");
+  const r = agyRun(env, "w1");
+  assert.equal(lastLine(r.stdout), "Tokens 130k  in 125k  out 5k");
+  assert.match(r.stderr, /agy conversation database.*-wal without -shm/);
+});
+
+test("agy_side_file: nanos of exactly one second are undecodable", () => {
+  const env = sandbox();
+  agyDb(env.HOME!, "n1", [genRaw([...field(2, 100), ...field(3, 50)], [...field(2, 1_000_000_000)])]);
+  const r = agyRun(env, "n1");
+  assert.equal(lastLine(r.stdout), "Tokens 130k  in 125k  out 5k");
+  assert.match(r.stderr, /agy conversation database.*gen_metadata row 0/);
+});

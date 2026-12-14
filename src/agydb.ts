@@ -11,7 +11,7 @@ export type AgyUsage = { input: number; output: number; cacheRead: number; genSe
  * A missing database throws ENOENT (callers' `optional()` treats that as absent); no row with output is
  * undefined; a database that cannot be opened or decoded throws (spec agy_side_file).
  */
-export function readAgyUsage(dbPath: string): AgyUsage | undefined {
+export function readAgyUsage(dbPath: string, _beforeClose?: () => void): AgyUsage | undefined {
   const before = stamp(dbPath); // a missing file throws ENOENT here, before SQLite could report it otherwise
   // agy keeps its databases in WAL mode. While agy has one open, -wal and -shm exist and hold the newest
   // rows, so read through them. Otherwise a plain read-only open would create both files and leave them
@@ -103,4 +103,9 @@ function decodeRow(data: unknown, idx: unknown): AgyUsage {
     cacheRead: n(usage, 5),
     genSec: gen === undefined ? undefined : n(g, 1) + n(g, 2) / 1e9,
   };
+}
+
+// stub: replaced in the next commit
+export function withoutSqliteWarning<T>(load: () => T): T {
+  return load();
 }
