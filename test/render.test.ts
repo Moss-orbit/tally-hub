@@ -86,13 +86,19 @@ test("countdown: under an hour shows minutes; a past reset hides the countdown",
   assert.equal(plain(render(p, { now: NOW, git: null, icons: false })), "5h █████░░░░░ 50% ↻ 52m • Weekly █████░░░░░ 50%");
 });
 
+// spec bar_color + line23_color: cyan text, filled blocks in the usage colour, empty blocks cyan
+const meterLine = (color: number, filled: number, shown: string) =>
+  `\x1b[36mContext \x1b[0m` +
+  (filled ? `\x1b[${color}m${"█".repeat(filled)}\x1b[0m` : "") +
+  `\x1b[36m${"░".repeat(10 - filled)} ${shown}\x1b[0m`;
+
 test("bar_color: green under 70, yellow 70-89, red from 90", () => {
   const ctx = (used: number) =>
     render({ context_window: { used_percentage: used } }, { now: NOW, git: null, icons: false });
-  assert.equal(ctx(69), "Context \x1b[32m███████░░░\x1b[0m 69%");
-  assert.equal(ctx(70), "Context \x1b[33m███████░░░\x1b[0m 70%");
-  assert.equal(ctx(89), "Context \x1b[33m█████████░\x1b[0m 89%");
-  assert.equal(ctx(90), "Context \x1b[31m█████████░\x1b[0m 90%");
+  assert.equal(ctx(69), meterLine(32, 7, "69%"));
+  assert.equal(ctx(70), meterLine(33, 7, "70%"));
+  assert.equal(ctx(89), meterLine(33, 9, "89%"));
+  assert.equal(ctx(90), meterLine(31, 9, "90%"));
 });
 
 const noGit = { now: NOW, git: null, icons: false };
@@ -132,10 +138,10 @@ test("agy_full: snake_case agent states read as words", () => {
 
 test("bar_color: colour follows the displayed whole percent; out-of-range values clamp", () => {
   const ctx = (used: number) => render({ context_window: { used_percentage: used } }, noGit);
-  assert.equal(ctx(69.6), "Context \x1b[33m███████░░░\x1b[0m 70%");
-  assert.equal(ctx(89.5), "Context \x1b[31m█████████░\x1b[0m 90%");
-  assert.equal(ctx(105), "Context \x1b[31m██████████\x1b[0m 105%");
-  assert.equal(ctx(-10), "Context \x1b[32m░░░░░░░░░░\x1b[0m -10%");
+  assert.equal(ctx(69.6), meterLine(33, 7, "70%"));
+  assert.equal(ctx(89.5), meterLine(31, 9, "90%"));
+  assert.equal(ctx(105), meterLine(31, 10, "105%"));
+  assert.equal(ctx(-10), meterLine(32, 0, "-10%")); // nothing filled, so no usage colour shows
 });
 
 test("countdown: a reset due now is hidden; a day boundary shows days", () => {

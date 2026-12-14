@@ -6,26 +6,26 @@ A status line HUD for **Claude Code** and **agy** (Antigravity CLI). It reads th
 the status line command and prints up to three lines:
 
 ```
- Opus 5.5 |  Team Premium │  my-app │  main* │  Working │  $3.21 │  16m
-Context █████░░░░░ 48% (192k/1M) │ Usage  ███░░░░░░░ 25% (↻ 4h 11m) |  ██░░░░░░░░ 16% (↻ 4d 22h)
-Tokens 206k [in 205k (99% cached) · out 1.4k] │ 86 tok/s
+ Opus 5.5   Team Premium •  my-app •  main* •  Working •  $3.21 •  16m
+Context █████░░░░░ 48% 192k/1M •  ███░░░░░░░ 25% ↻ 4h 11m •  ██░░░░░░░░ 16% ↻ 4d 22h
+Tokens 206k  in 205k (99% cached)  out 1.4k • 86 tok/s
 ```
 
 Under agy:
 
 ```
- 3.5 Flash High |  Pro │  my-app │  main │  Idle │  42m
-Context █░░░░░░░░░ 12% (125k/1M) │ Usage  ████████░░ 82% (↻ 1h 52m) |  █░░░░░░░░░ 13% (↻ 4d 21h)
-Tokens 130k [in 125k · out 5k]
+ 3.5 Flash High   Pro •  my-app •  main •  Idle •  42m
+Context █░░░░░░░░░ 12% 125k/1M •  ████████░░ 82% ↻ 1h 52m •  █░░░░░░░░░ 13% ↻ 4d 21h
+Tokens 130k  in 125k  out 5k
 ```
 
 The icons are [Nerd Font](https://www.nerdfonts.com/) glyphs. Ghostty, WezTerm and kitty ship them; other
 terminals need a Nerd Font set as the terminal font. Without one, add `--no-icons`:
 
 ```
-Opus 5.5 | Team Premium │ my-app │ main* │ Working │ $3.21 │ 16m
-Context █████░░░░░ 48% (192k/1M) │ Usage 5h ███░░░░░░░ 25% (↻ 4h 11m) | Weekly ██░░░░░░░░ 16% (↻ 4d 22h)
-Tokens 206k [in 205k (99% cached) · out 1.4k] │ 86 tok/s
+Opus 5.5  Team Premium • my-app • main* • Working • $3.21 • 16m
+Context █████░░░░░ 48% 192k/1M • 5h ███░░░░░░░ 25% ↻ 4h 11m • Weekly ██░░░░░░░░ 16% ↻ 4d 22h
+Tokens 206k  in 205k (99% cached)  out 1.4k • 86 tok/s
 ```
 
 ## What it shows
@@ -39,7 +39,7 @@ Tokens 206k [in 205k (99% cached) · out 1.4k] │ 86 tok/s
 | State | written by the `tally-hub hook` hooks (see below): `Working` / `Tool` / `Idle` | `agent_state` (`tool_use` → `Tool use`) |
 | Cost | `cost.total_cost_usd` | — (not in the payload) |
 | Duration | `cost.total_duration_ms` | age of `~/.gemini/antigravity-cli/conversations/<conversation_id>.db` |
-| Context | `context_window.used_percentage`; in brackets `total_input_tokens / context_window_size` | same |
+| Context | `context_window.used_percentage`, then `total_input_tokens / context_window_size` | same |
 | Usage, 5h and weekly | `rate_limits.five_hour` / `seven_day` | `quota.gemini-5h` / `gemini-weekly`; models named claude, gpt or oss read `3p-*` |
 | Tokens | `context_window.current_usage` of the latest request | `total_input_tokens` / `total_output_tokens` |
 | Speed | estimated from the last 256 KiB of the transcript | — |
@@ -47,6 +47,10 @@ Tokens 206k [in 205k (99% cached) · out 1.4k] │ 86 tok/s
 - A segment whose data is missing is left out. Nothing is invented.
 - Usage shows the **used** percentage; agy's `remaining_fraction` is converted.
 - Bars have 10 cells: green below 70%, yellow from 70%, red from 90% of the displayed whole percent.
+- Colours: on the first line each segment has its own (model bold white, plan magenta, directory blue,
+  branch green or yellow when dirty, state yellow / cyan / grey for Working / Tool / Idle, duration grey).
+  The second and third lines are cyan; only the filled bar cells take the usage colour. Segments are
+  separated by a grey `•`.
 - The Context percentage is the host's own. Since Claude Code 2.1.336 it is measured against the
   auto-compact window, so it can run ahead of the bracketed `used / window` figures.
 - Speed is the latest response's output tokens divided by the time from the request (the user or

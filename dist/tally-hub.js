@@ -171,11 +171,16 @@ function tokens(n) {
   if (Math.round(n) >= 1e3) return `${(n / 1e3).toFixed(1).replace(/\.0$/, "")}k`;
   return String(Math.round(n));
 }
-function bar(pct2) {
-  const shown = Math.round(pct2);
+var paint = (code, s) => `\x1B[${code}m${s}\x1B[0m`;
+var SEP = ` ${paint(90, "\u2022")} `;
+var LINE23 = 36;
+var STATE_COLOR = { Working: 33, Tool: 36, Idle: 90 };
+function meter(label, pct, rest) {
+  const shown = Math.round(pct);
   const filled = Math.max(0, Math.min(10, Math.round(shown / 10)));
   const color = shown >= 90 ? 31 : shown >= 70 ? 33 : 32;
-  return `\x1B[${color}m${"\u2588".repeat(filled)}${"\u2591".repeat(10 - filled)}\x1B[0m`;
+  const blocks = filled ? paint(color, "\u2588".repeat(filled)) : "";
+  return paint(LINE23, `${label} `) + blocks + paint(LINE23, `${"\u2591".repeat(10 - filled)} ${shown}%${rest}`);
 }
 function span(seconds) {
   const s = Math.max(0, Math.floor(seconds));
@@ -190,41 +195,41 @@ function countdown(resetAt, now) {
   const s = (resetAt.getTime() - now.getTime()) / 1e3;
   return s < 1 ? void 0 : span(s);
 }
-var pct = (n) => `${Math.round(n)}%`;
 function windowText(label, w, now) {
   const left = w.resetAt && countdown(w.resetAt, now);
-  return `${label} ${bar(w.usedPct)} ${pct(w.usedPct)}${left ? ` (\u21BB ${left})` : ""}`;
+  return meter(label, w.usedPct, left ? ` \u21BB ${left}` : "");
 }
 function render(payload, env) {
   const p = payload;
   const hud = p.product === "antigravity" ? fromAgy(p, env) : fromClaude(p, env);
   const icon = (glyph, text) => env.icons ? `${glyph} ${text}` : text;
   const identity = [];
-  const head = [hud.model && icon(ICON.model, hud.model), hud.plan && icon(ICON.plan, hud.plan)].filter(Boolean).join(" | ");
-  if (head) identity.push(head);
-  if (hud.dir) identity.push(icon(ICON.dir, basename(hud.dir)));
-  if (env.git) identity.push(icon(ICON.branch, env.git.branch + (env.git.dirty ? "*" : "")));
-  if (hud.state) identity.push(icon(ICON.state, hud.state));
+  const head = [hud.model && paint("1;97", icon(ICON.model, hud.model)), hud.plan && paint(35, icon(ICON.plan, hud.plan))];
+  if (head.some(Boolean)) identity.push(head.filter(Boolean).join("  "));
+  if (hud.dir) identity.push(paint(34, icon(ICON.dir, basename(hud.dir))));
+  if (env.git) identity.push(paint(env.git.dirty ? 33 : 32, icon(ICON.branch, env.git.branch + (env.git.dirty ? "*" : ""))));
+  if (hud.state) {
+    const text = icon(ICON.state, hud.state);
+    identity.push(Object.hasOwn(STATE_COLOR, hud.state) ? paint(STATE_COLOR[hud.state], text) : text);
+  }
   if (hud.cost !== void 0) identity.push(icon(ICON.cost, `$${hud.cost.toFixed(2)}`));
-  if (hud.durationSec !== void 0) identity.push(icon(ICON.duration, span(hud.durationSec)));
+  if (hud.durationSec !== void 0) identity.push(paint(90, icon(ICON.duration, span(hud.durationSec))));
   const usage = [];
   if (hud.context) {
     const { usedPct, used, size } = hud.context;
-    const amounts = used !== void 0 && size !== void 0 ? ` (${tokens(used)}/${tokens(size)})` : "";
-    usage.push(`Context ${bar(usedPct)} ${pct(usedPct)}${amounts}`);
+    const amounts = used !== void 0 && size !== void 0 ? ` ${tokens(used)}/${tokens(size)}` : "";
+    usage.push(meter("Context", usedPct, amounts));
   }
-  const windows = [];
-  if (hud.fiveHour) windows.push(windowText(env.icons ? ICON.fiveHour : "5h", hud.fiveHour, env.now));
-  if (hud.weekly) windows.push(windowText(env.icons ? ICON.weekly : "Weekly", hud.weekly, env.now));
-  if (windows.length) usage.push(`Usage ${windows.join(" | ")}`);
+  if (hud.fiveHour) usage.push(windowText(env.icons ? ICON.fiveHour : "5h", hud.fiveHour, env.now));
+  if (hud.weekly) usage.push(windowText(env.icons ? ICON.weekly : "Weekly", hud.weekly, env.now));
   const perf = [];
   if (hud.tokens) {
     const { input, output, cachedPct } = hud.tokens;
     const cached = cachedPct === void 0 ? "" : ` (${Math.floor(cachedPct)}% cached)`;
-    perf.push(`Tokens ${tokens(input + output)} [in ${tokens(input)}${cached} \xB7 out ${tokens(output)}]`);
+    perf.push(paint(LINE23, `Tokens ${tokens(input + output)}  in ${tokens(input)}${cached}  out ${tokens(output)}`));
   }
-  if (hud.tokPerSec !== void 0) perf.push(`${Math.round(hud.tokPerSec)} tok/s`);
-  return [identity, usage, perf].map((line) => line.join(" \u2502 ")).filter(Boolean).join("\n");
+  if (hud.tokPerSec !== void 0) perf.push(paint(LINE23, `${Math.round(hud.tokPerSec)} tok/s`));
+  return [identity, usage, perf].map((line) => line.join(SEP)).filter(Boolean).join("\n");
 }
 
 // src/main.ts

@@ -178,11 +178,18 @@ function tokens(n: number): string {
   return String(Math.round(n));
 }
 
-function bar(pct: number): string {
+const paint = (code: string | number, s: string) => `\x1b[${code}m${s}\x1b[0m`;
+const SEP = ` ${paint(90, "•")} `; // spec layout: a grey bullet between segments
+const LINE23 = 36; // spec line23_color: lines 2 and 3 are cyan
+const STATE_COLOR: Record<string, number> = { Working: 33, Tool: 36, Idle: 90 };
+
+/** A usage segment: cyan text, only the filled blocks in green / yellow / red. */
+function meter(label: string, pct: number, rest: string): string {
   const shown = Math.round(pct);
   const filled = Math.max(0, Math.min(10, Math.round(shown / 10)));
   const color = shown >= 90 ? 31 : shown >= 70 ? 33 : 32; // red / yellow / green
-  return `\x1b[${color}m${"█".repeat(filled)}${"░".repeat(10 - filled)}\x1b[0m`;
+  const blocks = filled ? paint(color, "█".repeat(filled)) : "";
+  return paint(LINE23, `${label} `) + blocks + paint(LINE23, `${"░".repeat(10 - filled)} ${shown}%${rest}`);
 }
 
 function span(seconds: number): string {
@@ -200,11 +207,9 @@ function countdown(resetAt: Date, now: Date): string | undefined {
   return s < 1 ? undefined : span(s);
 }
 
-const pct = (n: number) => `${Math.round(n)}%`;
-
 function windowText(label: string, w: Window, now: Date): string {
   const left = w.resetAt && countdown(w.resetAt, now);
-  return `${label} ${bar(w.usedPct)} ${pct(w.usedPct)}${left ? ` (↻ ${left})` : ""}`;
+  return meter(label, w.usedPct, left ? ` ↻ ${left}` : "");
 }
 
 export function render(payload: unknown, env: Env): string {
@@ -212,33 +217,35 @@ export function render(payload: unknown, env: Env): string {
   const hud = p.product === "antigravity" ? fromAgy(p, env) : fromClaude(p, env);
   const icon = (glyph: string, text: string) => (env.icons ? `${glyph} ${text}` : text);
 
+  // spec line1_colors: one colour per segment, icon included
   const identity: string[] = [];
-  const head = [hud.model && icon(ICON.model, hud.model), hud.plan && icon(ICON.plan, hud.plan)].filter(Boolean).join(" | ");
-  if (head) identity.push(head);
-  if (hud.dir) identity.push(icon(ICON.dir, basename(hud.dir)));
-  if (env.git) identity.push(icon(ICON.branch, env.git.branch + (env.git.dirty ? "*" : "")));
-  if (hud.state) identity.push(icon(ICON.state, hud.state));
+  const head = [hud.model && paint("1;97", icon(ICON.model, hud.model)), hud.plan && paint(35, icon(ICON.plan, hud.plan))];
+  if (head.some(Boolean)) identity.push(head.filter(Boolean).join("  "));
+  if (hud.dir) identity.push(paint(34, icon(ICON.dir, basename(hud.dir))));
+  if (env.git) identity.push(paint(env.git.dirty ? 33 : 32, icon(ICON.branch, env.git.branch + (env.git.dirty ? "*" : ""))));
+  if (hud.state) {
+    const text = icon(ICON.state, hud.state);
+    identity.push(Object.hasOwn(STATE_COLOR, hud.state) ? paint(STATE_COLOR[hud.state], text) : text);
+  }
   if (hud.cost !== undefined) identity.push(icon(ICON.cost, `$${hud.cost.toFixed(2)}`));
-  if (hud.durationSec !== undefined) identity.push(icon(ICON.duration, span(hud.durationSec)));
+  if (hud.durationSec !== undefined) identity.push(paint(90, icon(ICON.duration, span(hud.durationSec))));
 
   const usage: string[] = [];
   if (hud.context) {
     const { usedPct, used, size } = hud.context;
-    const amounts = used !== undefined && size !== undefined ? ` (${tokens(used)}/${tokens(size)})` : "";
-    usage.push(`Context ${bar(usedPct)} ${pct(usedPct)}${amounts}`);
+    const amounts = used !== undefined && size !== undefined ? ` ${tokens(used)}/${tokens(size)}` : "";
+    usage.push(meter("Context", usedPct, amounts));
   }
-  const windows: string[] = [];
-  if (hud.fiveHour) windows.push(windowText(env.icons ? ICON.fiveHour : "5h", hud.fiveHour, env.now));
-  if (hud.weekly) windows.push(windowText(env.icons ? ICON.weekly : "Weekly", hud.weekly, env.now));
-  if (windows.length) usage.push(`Usage ${windows.join(" | ")}`);
+  if (hud.fiveHour) usage.push(windowText(env.icons ? ICON.fiveHour : "5h", hud.fiveHour, env.now));
+  if (hud.weekly) usage.push(windowText(env.icons ? ICON.weekly : "Weekly", hud.weekly, env.now));
 
   const perf: string[] = [];
   if (hud.tokens) {
     const { input, output, cachedPct } = hud.tokens;
     const cached = cachedPct === undefined ? "" : ` (${Math.floor(cachedPct)}% cached)`; // 99.99% is not "100%"
-    perf.push(`Tokens ${tokens(input + output)} [in ${tokens(input)}${cached} · out ${tokens(output)}]`);
+    perf.push(paint(LINE23, `Tokens ${tokens(input + output)}  in ${tokens(input)}${cached}  out ${tokens(output)}`));
   }
-  if (hud.tokPerSec !== undefined) perf.push(`${Math.round(hud.tokPerSec)} tok/s`);
+  if (hud.tokPerSec !== undefined) perf.push(paint(LINE23, `${Math.round(hud.tokPerSec)} tok/s`));
 
-  return [identity, usage, perf].map((line) => line.join(" │ ")).filter(Boolean).join("\n");
+  return [identity, usage, perf].map((line) => line.join(SEP)).filter(Boolean).join("\n");
 }

@@ -6,26 +6,26 @@
 JSON，最多输出三行：
 
 ```
- Opus 5.5 |  Team Premium │  my-app │  main* │  Working │  $3.21 │  16m
-Context █████░░░░░ 48% (192k/1M) │ Usage  ███░░░░░░░ 25% (↻ 4h 11m) |  ██░░░░░░░░ 16% (↻ 4d 22h)
-Tokens 206k [in 205k (99% cached) · out 1.4k] │ 86 tok/s
+ Opus 5.5   Team Premium •  my-app •  main* •  Working •  $3.21 •  16m
+Context █████░░░░░ 48% 192k/1M •  ███░░░░░░░ 25% ↻ 4h 11m •  ██░░░░░░░░ 16% ↻ 4d 22h
+Tokens 206k  in 205k (99% cached)  out 1.4k • 86 tok/s
 ```
 
 agy 下：
 
 ```
- 3.5 Flash High |  Pro │  my-app │  main │  Idle │  42m
-Context █░░░░░░░░░ 12% (125k/1M) │ Usage  ████████░░ 82% (↻ 1h 52m) |  █░░░░░░░░░ 13% (↻ 4d 21h)
-Tokens 130k [in 125k · out 5k]
+ 3.5 Flash High   Pro •  my-app •  main •  Idle •  42m
+Context █░░░░░░░░░ 12% 125k/1M •  ████████░░ 82% ↻ 1h 52m •  █░░░░░░░░░ 13% ↻ 4d 21h
+Tokens 130k  in 125k  out 5k
 ```
 
 图标是 [Nerd Font](https://www.nerdfonts.com/) 字符。Ghostty、WezTerm、kitty 自带；其他终端需要把终端字体设成某个
 Nerd Font。没有的话加 `--no-icons`：
 
 ```
-Opus 5.5 | Team Premium │ my-app │ main* │ Working │ $3.21 │ 16m
-Context █████░░░░░ 48% (192k/1M) │ Usage 5h ███░░░░░░░ 25% (↻ 4h 11m) | Weekly ██░░░░░░░░ 16% (↻ 4d 22h)
-Tokens 206k [in 205k (99% cached) · out 1.4k] │ 86 tok/s
+Opus 5.5  Team Premium • my-app • main* • Working • $3.21 • 16m
+Context █████░░░░░ 48% 192k/1M • 5h ███░░░░░░░ 25% ↻ 4h 11m • Weekly ██░░░░░░░░ 16% ↻ 4d 22h
+Tokens 206k  in 205k (99% cached)  out 1.4k • 86 tok/s
 ```
 
 ## 显示什么
@@ -39,7 +39,7 @@ Tokens 206k [in 205k (99% cached) · out 1.4k] │ 86 tok/s
 | 状态 | 由 `tally-hub hook` 写入（见下文）：`Working` / `Tool` / `Idle` | `agent_state`（`tool_use` → `Tool use`） |
 | 费用 | `cost.total_cost_usd` | —（payload 里没有） |
 | 时长 | `cost.total_duration_ms` | `~/.gemini/antigravity-cli/conversations/<conversation_id>.db` 创建至今的时间 |
-| Context | `context_window.used_percentage`；括号里是 `total_input_tokens / context_window_size` | 同左 |
+| Context | `context_window.used_percentage`，后面跟 `total_input_tokens / context_window_size` | 同左 |
 | Usage（5h / 周） | `rate_limits.five_hour` / `seven_day` | `quota.gemini-5h` / `gemini-weekly`；模型名含 claude、gpt 或 oss 的读 `3p-*` |
 | Tokens | 最近一次请求的 `context_window.current_usage` | `total_input_tokens` / `total_output_tokens` |
 | 速度 | 从 transcript 最后 256 KiB 估算 | — |
@@ -47,6 +47,8 @@ Tokens 206k [in 205k (99% cached) · out 1.4k] │ 86 tok/s
 - 拿不到数据的段直接省略，不造数。
 - Usage 一律显示**已用**百分比，agy 的 `remaining_fraction` 会换算。
 - 进度条 10 格，按显示出来的整数百分比上色：低于 70% 绿，70% 起黄，90% 起红。
+- 颜色：第 1 行每段各一种颜色（模型粗体亮白、套餐品红、目录蓝、分支绿色，有未提交改动时黄色，状态 Working 黄、
+  Tool 青、Idle 灰，时长灰）。第 2、3 行是青色，只有进度条的实心格按用量变色。段与段之间用灰色的 `•` 分隔。
 - Context 的百分比用宿主自己给的。Claude Code 从 2.1.336 起按自动压缩窗口计算，所以它可能比括号里的
   `已用 / 窗口` 更高。
 - 速度是最近一次回复的输出 token 数，除以从请求（user 或 tool_result 条目）到这次回复最后一个条目的时间；不足
