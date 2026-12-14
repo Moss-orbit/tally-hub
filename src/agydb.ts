@@ -11,12 +11,17 @@ export type AgyUsage = { input: number; output: number; cacheRead: number; genSe
  * A missing database throws ENOENT (callers' `optional()` treats that as absent); no row with output is
  * undefined; a database that cannot be opened or decoded throws (spec agy_side_file).
  */
-export function readAgyUsage(dbPath: string, _beforeClose?: () => void): AgyUsage | undefined {
-  const before = stamp(dbPath); // a missing file throws ENOENT here, before SQLite could report it otherwise
+export function readAgyUsage(dbPath: string, beforeClose = () => {}): AgyUsage | undefined {
+  // Taken for every read: a missing file throws ENOENT here, before SQLite could report it another way;
+  // only an immutable read compares it afterwards.
+  const before = stamp(dbPath);
   // agy keeps its databases in WAL mode. While agy has one open, -wal and -shm exist and hold the newest
   // rows, so read through them. Otherwise a plain read-only open would create both files and leave them
   // behind; immutable=1 reads the database file alone and writes nothing.
-  const live = existsSync(`${dbPath}-wal`) && existsSync(`${dbPath}-shm`);
+  const wal = existsSync(`${dbPath}-wal`), shm = existsSync(`${dbPath}-shm`);
+  // A -wal without its -shm may hold rows an immutable read would miss: refuse rather than show older ones.
+  if (wal && !shm) throw new Error(`${dbPath}-wal without -shm`);
+  const live = wal && shm;
   const url = pathToFileURL(dbPath);
   if (!live) url.searchParams.set("immutable", "1");
   const db = new (loadSqlite().DatabaseSync)(url, { readOnly: true });
@@ -27,6 +32,7 @@ export function readAgyUsage(dbPath: string, _beforeClose?: () => void): AgyUsag
     }
     return undefined;
   } finally {
+    beforeClose(); // test seam: lets a test change the file during a read
     db.close();
     // An immutable read assumes nothing writes the file; if agy did meanwhile, the rows may be torn.
     if (!live && stamp(dbPath) !== before) throw new Error("gen_metadata changed while it was read");
@@ -39,14 +45,16 @@ const stamp = (path: string) => {
 };
 
 /** node:sqlite, loaded on first use so a Node without it loses only this segment. */
-function loadSqlite() {
-  // Node 22 prints "SQLite is an experimental feature" on every load; only that warning is dropped.
+const loadSqlite = () => withoutSqliteWarning(() => createRequire(import.meta.url)("node:sqlite"));
+
+/** Runs `load` with Node 22's "SQLite is an experimental feature" warning dropped; any other warning prints. */
+export function withoutSqliteWarning<T>(load: () => T): T {
   const emit = process.emitWarning;
   process.emitWarning = ((warning: string | Error, ...rest: unknown[]) => {
     if (!String(warning).includes("SQLite is an experimental feature")) (emit as Function).call(process, warning, ...rest);
   }) as typeof process.emitWarning;
   try {
-    return createRequire(import.meta.url)("node:sqlite");
+    return load();
   } finally {
     process.emitWarning = emit;
   }
@@ -103,9 +111,4 @@ function decodeRow(data: unknown, idx: unknown): AgyUsage {
     cacheRead: n(usage, 5),
     genSec: gen === undefined ? undefined : n(g, 1) + n(g, 2) / 1e9,
   };
-}
-
-// stub: replaced in the next commit
-export function withoutSqliteWarning<T>(load: () => T): T {
-  return load();
 }

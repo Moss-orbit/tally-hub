@@ -242,9 +242,12 @@ function render(payload, env) {
 import { createRequire } from "node:module";
 import { existsSync, statSync as statSync2 } from "node:fs";
 import { pathToFileURL } from "node:url";
-function readAgyUsage(dbPath, _beforeClose) {
+function readAgyUsage(dbPath, beforeClose = () => {
+}) {
   const before = stamp(dbPath);
-  const live = existsSync(`${dbPath}-wal`) && existsSync(`${dbPath}-shm`);
+  const wal = existsSync(`${dbPath}-wal`), shm = existsSync(`${dbPath}-shm`);
+  if (wal && !shm) throw new Error(`${dbPath}-wal without -shm`);
+  const live = wal && shm;
   const url = pathToFileURL(dbPath);
   if (!live) url.searchParams.set("immutable", "1");
   const db = new (loadSqlite()).DatabaseSync(url, { readOnly: true });
@@ -255,6 +258,7 @@ function readAgyUsage(dbPath, _beforeClose) {
     }
     return void 0;
   } finally {
+    beforeClose();
     db.close();
     if (!live && stamp(dbPath) !== before) throw new Error("gen_metadata changed while it was read");
   }
@@ -263,13 +267,14 @@ var stamp = (path) => {
   const st = statSync2(path);
   return `${st.size}:${st.mtimeMs}`;
 };
-function loadSqlite() {
+var loadSqlite = () => withoutSqliteWarning(() => createRequire(import.meta.url)("node:sqlite"));
+function withoutSqliteWarning(load) {
   const emit = process.emitWarning;
   process.emitWarning = ((warning, ...rest) => {
     if (!String(warning).includes("SQLite is an experimental feature")) emit.call(process, warning, ...rest);
   });
   try {
-    return createRequire(import.meta.url)("node:sqlite");
+    return load();
   } finally {
     process.emitWarning = emit;
   }

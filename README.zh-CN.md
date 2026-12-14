@@ -55,7 +55,9 @@ Tokens 206k  in 205k (99% cached)  out 1.4k • 86 tok/s
   0.5 秒不显示。这是估算值：transcript 在每个内容块写完时才记时间，给不出首 token 的时间，所以 HUD 不显示 TTFT。
   Claude Code 自己写的 API 报错条目会被跳过。
 - agy 的 `gen_metadata` 是没有公开格式的 protobuf，字段编号取自 agy-hud，并用本机会话核对过。读它需要 `node:sqlite`
-  （Node 22.13 及以上）；没有时 agy 的 Tokens 行退回 payload 的总数，并在 stderr 写明原因。
+  并用 URL 打开（Node 22.15 及以上）；没有时 agy 的 Tokens 行退回 payload 的总数，并在 stderr 写明原因。agy
+  没在用的会话用 SQLite 的 `immutable=1` 只读打开，HUD 不会生成 `-wal` 或 `-shm` 文件；只剩 `-wal` 而没有 `-shm`
+  时不读（里面可能有更新的记录），同样退回总数。
 - 可选的本地文件（transcript、`.claude.json`、hook 状态、agy 会话数据库）不存在时，只是省略对应的段。存在但读不了
   （`.claude.json` 还包括解析不了）时，同样省略那一段，并把原因写到 stderr；status line 其余部分照常显示。transcript
   里解析不了的行会逐行跳过，因为读到的末尾往往从半行开始。

@@ -58,8 +58,10 @@ Tokens 206k  in 205k (99% cached)  out 1.4k • 86 tok/s
   the transcript stamps each content block when it completes, so it cannot give the time to the first
   token, and the HUD shows no TTFT. Claude Code's own API-error notices are skipped.
 - agy's `gen_metadata` is undocumented protobuf; its field numbers were taken from agy-hud and checked against
-  local conversations. Reading it needs `node:sqlite` (Node 22.13+); without it the agy Tokens line falls
-  back to the payload totals and says why on stderr.
+  local conversations. Reading it needs `node:sqlite` opened by URL (Node 22.15+); without it the agy
+  Tokens line falls back to the payload totals and says why on stderr. A conversation agy does not hold
+  open is read with SQLite's `immutable=1`, so the HUD never creates `-wal` or `-shm` files; a `-wal` left
+  without its `-shm` is refused (it may hold newer rows), with the same fallback.
 - An optional local file (the transcript, `.claude.json`, the hook state, agy's conversation database)
   that is missing just leaves its segment out. One that exists but cannot be read (or, for `.claude.json`,
   parsed) also leaves its segment out and writes the reason to stderr; the rest of the status line still
