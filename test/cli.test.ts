@@ -15,7 +15,7 @@ function run(input: string, env: NodeJS.ProcessEnv = process.env) {
 const payload = (dir: string) => JSON.stringify({ model: { display_name: "Opus 4.5" }, workspace: { current_dir: dir } });
 
 test("bad_stdin: empty or non-JSON input exits 1 with a reason on stderr", () => {
-  for (const input of ["", "not json"]) {
+  for (const input of ["", "not json", "null", "[]"]) {
     const r = run(input);
     assert.equal(r.status, 1, `status for ${JSON.stringify(input)}`);
     assert.equal(r.stdout, "");
