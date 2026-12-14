@@ -436,6 +436,8 @@ test("setup_windows: a Windows plugin-cache bundle gets the newest-version comma
     'exec C:/nvm4w/nodejs/node.exe "${d}dist/tally-hub.js"');
   assert.equal(statusLineCommandFor("agy", "C:\\Users\\a b\\tally-hub.js", "C:\\node\\node.exe", "win32"), "C:/node/node.exe 'C:/Users/a b/tally-hub.js'");
   assert.equal(statusLineCommandFor("agy", "/opt/t/tally-hub.js", "/usr/bin/node", "darwin"), "/usr/bin/node /opt/t/tally-hub.js");
+  // a backslash is an ordinary character in a POSIX path, kept as is
+  assert.equal(statusLineCommandFor("agy", "/opt/a\\b/tally-hub.js", "/usr/bin/node", "darwin"), "/usr/bin/node '/opt/a\\b/tally-hub.js'");
 });
 
 test("setup_windows: node on PATH is node.exe on Windows and node elsewhere", () => {
@@ -474,5 +476,26 @@ test("setup_claude: a CLAUDE_CONFIG_DIR that is ~/.claude itself (or links to it
   symlinkSync(base, link);
   const r = setup({ ...env, CLAUDE_CONFIG_DIR: link }, ["claude"]);
   assert.equal(r.status, 0, r.stderr);
-  assert.equal((r.stdout.match(/statusLine set to/g) ?? []).length, 1);
+  assert.equal((r.stdout.match(/settings\.json: /g) ?? []).length, 1); // handled once, not "set" then "already set"
+});
+
+test("setup_claude: when one of the two files cannot be written, neither is", () => {
+  const env: NodeJS.ProcessEnv = { ...sandbox(), CLAUDE_CONFIG_DIR: tmp() };
+  const profile = join(env.CLAUDE_CONFIG_DIR!, "settings.json");
+  writeFileSync(profile, '{"theme":"dark"}');
+  const base = join(env.HOME!, ".claude", "settings.json");
+  mkdirSync(dirname(base), { recursive: true });
+  writeFileSync(base, "{ not json");
+  const r = setup(env, ["claude"]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /\.claude\/settings\.json is not valid JSON/);
+  assert.equal(readFileSync(profile, "utf8"), '{"theme":"dark"}');
+  assert.equal(backups(env.CLAUDE_CONFIG_DIR!).length, 0);
+});
+
+test("setup_claude: CLAUDE_CONFIG_DIR spelling ~/.claude with a trailing slash, before it exists, is handled once", () => {
+  const env = sandbox();
+  const r = setup({ ...env, CLAUDE_CONFIG_DIR: join(env.HOME!, ".claude") + "/" }, ["claude"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal((r.stdout.match(/settings\.json: /g) ?? []).length, 1);
 });
