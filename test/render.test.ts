@@ -60,3 +60,28 @@ test("agy_bucket: a non-Gemini model reads the 3p quota buckets", () => {
       "Context █░░░░░░░░░ 12% (130k/1M) │ Usage ░░░░░░░░░░ 0% (↻ 5h 0m) | █████░░░░░ 50% (↻ 2d 0h)",
   );
 });
+
+test("missing_fields: absent sections are omitted, nothing invented", () => {
+  const out = plain(render({ model: { display_name: "Opus 4.5" }, cwd: "/Users/x/proj/tally-hub" }, { now: NOW, git: null }));
+  assert.equal(out, "Opus 4.5 │ tally-hub");
+  const noQuota = { ...ccPayload, rate_limits: null };
+  assert.equal(
+    plain(render(noQuota, { now: NOW, git: null })),
+    "Opus 4.5 │ tally-hub │ $0.42\nContext █░░░░░░░░░ 12% (24k/200k)",
+  );
+});
+
+test("dirty: a dirty worktree marks the branch with *", () => {
+  const out = plain(render(ccPayload, { now: NOW, git: { branch: "main", dirty: true } }));
+  assert.match(out.split("\n")[0], /│ main\* │/);
+});
+
+test("countdown: under an hour shows minutes; a past reset hides the countdown", () => {
+  const p = {
+    rate_limits: {
+      five_hour: { used_percentage: 50, resets_at: nowSec + 52 * 60 + 30 },
+      seven_day: { used_percentage: 50, resets_at: nowSec - 60 },
+    },
+  };
+  assert.equal(plain(render(p, { now: NOW, git: null })), "Usage █████░░░░░ 50% (↻ 52m) | █████░░░░░ 50%");
+});
