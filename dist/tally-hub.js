@@ -267,7 +267,18 @@ var stamp = (path) => {
   const st = statSync2(path);
   return `${st.size}:${st.mtimeMs}`;
 };
-var loadSqlite = (_load) => createRequire(import.meta.url)("node:sqlite");
+var loadSqlite = (load = createRequire(import.meta.url)) => withoutSqliteWarning(() => load("node:sqlite"));
+function withoutSqliteWarning(load) {
+  const emit = process.emitWarning;
+  process.emitWarning = ((warning, ...rest) => {
+    if (!String(warning).includes("SQLite is an experimental feature")) emit.call(process, warning, ...rest);
+  });
+  try {
+    return load();
+  } finally {
+    process.emitWarning = emit;
+  }
+}
 function fields(b, idx) {
   const bad = () => new Error(`unreadable gen_metadata row ${idx}`);
   const out = [];
