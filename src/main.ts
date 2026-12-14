@@ -57,7 +57,7 @@ const stateFile = (sessionId: string) =>
 
 function claudeConfig(): unknown {
   const path = join(process.env.CLAUDE_CONFIG_DIR || homedir(), ".claude.json");
-  return optional(path, () => JSON.parse(readFileSync(path, "utf8")));
+  return optional(".claude.json", () => JSON.parse(readFileSync(path, "utf8"))); // fs errors carry the path
 }
 
 function transcriptTail(path: string): string | undefined {
@@ -77,13 +77,14 @@ function agyStartedAt(conversationId: string): Date | undefined {
   const db = join(homedir(), ".gemini", "antigravity-cli", "conversations", `${conversationId}.db`);
   const st = statSync(db);
   // birthtime is 0 on file systems that do not record it
-  return st && st.birthtimeMs > 0 ? st.birthtime : undefined;
+  return st.birthtimeMs > 0 ? st.birthtime : undefined;
 }
 
 function runHook(): void {
   const input = readStdinObject("hook payload");
-  const state = HOOK_STATE[input.hook_event_name];
-  if (!state) return;
+  const event = input.hook_event_name;
+  if (typeof event !== "string" || !Object.hasOwn(HOOK_STATE, event)) return; // other events leave the state as is
+  const state = HOOK_STATE[event];
   const id = input.session_id;
   if (typeof id !== "string" || !SAFE_ID.test(id)) fail(`hook: unusable session_id ${JSON.stringify(id)}`);
   const file = stateFile(id);

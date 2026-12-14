@@ -54,8 +54,9 @@ Tokens 206k [in 205k (99% cached) · out 1.4k] │ 86 tok/s
   the transcript stamps each content block when it completes, so it cannot give the time to the first
   token, and the HUD shows no TTFT. Claude Code's own API-error notices are skipped.
 - An optional local file (the transcript, `.claude.json`, the hook state, agy's conversation database)
-  that is missing just leaves its segment out. One that exists but cannot be read or parsed also leaves
-  its segment out and writes the reason to stderr; the rest of the status line still renders.
+  that is missing just leaves its segment out. One that exists but cannot be read (or, for `.claude.json`,
+  parsed) also leaves its segment out and writes the reason to stderr; the rest of the status line still
+  renders. Transcript lines that do not parse are skipped one by one, since the tail starts mid-line.
 - `↻` countdowns and the duration only move when the host redraws the status line.
 
 ### git
@@ -103,8 +104,9 @@ nvm may not be on `PATH`.
 The hooks are only needed for the State segment. `Interrupt` needs Claude Code 2.1.335 or newer and
 `StopFailure` 2.1.78 or newer. **On an older Claude Code, delete the entries it does not know:** before
 2.1.101 one unknown hook event makes Claude Code ignore the whole settings file, the `statusLine` entry
-included. Without them the state can stay on `Working` after Esc, a denied permission or an API error until
-the next prompt. The hooks write one small file per session under
+included. Without them the state can stay on `Working` or `Tool` after Esc, a denied permission or an API
+error until the next prompt. A Stop hook that keeps Claude going (such as `/goal`) fires no event when the
+work resumes, so the state shows `Idle` until the next tool call. The hooks write one small file per session under
 `$XDG_CACHE_HOME/tally-hub/state/` (default `~/.cache/tally-hub/state/`). If you already have hooks for these
 events, add the tally-hub entry next to them.
 

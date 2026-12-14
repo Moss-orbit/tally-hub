@@ -109,9 +109,8 @@ function transcriptSpeed(tail: string | undefined): number | undefined {
   const start = entries.slice(0, first).reverse().find((e) => e.type === "user");
   if (!start) return undefined;
   const t0 = Date.parse(start.timestamp);
-  const firstSec = (Date.parse(entries[first].timestamp) - t0) / 1000;
   const spanSec = (Date.parse(last.timestamp) - t0) / 1000;
-  if (!Number.isFinite(firstSec) || firstSec < 0) return undefined; // unparseable or out-of-order stamps
+  if (!(Date.parse(entries[first].timestamp) >= t0)) return undefined; // unparseable or out-of-order stamps
   const output = num(last.message?.usage?.output_tokens);
   return output !== undefined && spanSec >= 0.5 ? output / spanSec : undefined;
 }

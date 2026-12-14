@@ -109,9 +109,8 @@ function transcriptSpeed(tail) {
   const start = entries.slice(0, first).reverse().find((e) => e.type === "user");
   if (!start) return void 0;
   const t0 = Date.parse(start.timestamp);
-  const firstSec = (Date.parse(entries[first].timestamp) - t0) / 1e3;
   const spanSec = (Date.parse(last.timestamp) - t0) / 1e3;
-  if (!Number.isFinite(firstSec) || firstSec < 0) return void 0;
+  if (!(Date.parse(entries[first].timestamp) >= t0)) return void 0;
   const output = num(last.message?.usage?.output_tokens);
   return output !== void 0 && spanSec >= 0.5 ? output / spanSec : void 0;
 }
@@ -273,7 +272,7 @@ function optional(what, read) {
 var stateFile = (sessionId) => join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "tally-hub", "state", sessionId);
 function claudeConfig() {
   const path = join(process.env.CLAUDE_CONFIG_DIR || homedir(), ".claude.json");
-  return optional(path, () => JSON.parse(readFileSync(path, "utf8")));
+  return optional(".claude.json", () => JSON.parse(readFileSync(path, "utf8")));
 }
 function transcriptTail(path) {
   const fd = openSync(path, "r");
@@ -290,12 +289,13 @@ function transcriptTail(path) {
 function agyStartedAt(conversationId) {
   const db = join(homedir(), ".gemini", "antigravity-cli", "conversations", `${conversationId}.db`);
   const st = statSync2(db);
-  return st && st.birthtimeMs > 0 ? st.birthtime : void 0;
+  return st.birthtimeMs > 0 ? st.birthtime : void 0;
 }
 function runHook() {
   const input = readStdinObject("hook payload");
-  const state = HOOK_STATE[input.hook_event_name];
-  if (!state) return;
+  const event = input.hook_event_name;
+  if (typeof event !== "string" || !Object.hasOwn(HOOK_STATE, event)) return;
+  const state = HOOK_STATE[event];
   const id = input.session_id;
   if (typeof id !== "string" || !SAFE_ID.test(id)) fail(`hook: unusable session_id ${JSON.stringify(id)}`);
   const file = stateFile(id);

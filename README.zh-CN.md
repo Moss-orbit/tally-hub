@@ -53,7 +53,8 @@ Tokens 206k [in 205k (99% cached) · out 1.4k] │ 86 tok/s
   0.5 秒不显示。这是估算值：transcript 在每个内容块写完时才记时间，给不出首 token 的时间，所以 HUD 不显示 TTFT。
   Claude Code 自己写的 API 报错条目会被跳过。
 - 可选的本地文件（transcript、`.claude.json`、hook 状态、agy 会话数据库）不存在时，只是省略对应的段。存在但读不了
-  或解析不了时，同样省略那一段，并把原因写到 stderr；status line 其余部分照常显示。
+  （`.claude.json` 还包括解析不了）时，同样省略那一段，并把原因写到 stderr；status line 其余部分照常显示。transcript
+  里解析不了的行会逐行跳过，因为读到的末尾往往从半行开始。
 - `↻` 倒计时和时长只在宿主重绘 status line 时更新。
 
 ### git
@@ -97,8 +98,9 @@ git clone <repo> ~/tally-hub
 
 只有状态段需要这些 hooks。`Interrupt` 需要 Claude Code 2.1.335 或更新版本，`StopFailure` 需要 2.1.78 或更新版本。
 **旧版 Claude Code 请删掉它不认识的条目**：2.1.101 之前，只要有一个不认识的 hook 事件，Claude Code 就会忽略整个设置
-文件，`statusLine` 也一起失效。没有这两项的话，按 Esc、拒绝权限或遇到 API 报错后，状态可能一直停在 `Working`，直到
-下一次发送提示。这些 hooks 在 `$XDG_CACHE_HOME/tally-hub/state/`（默认 `~/.cache/tally-hub/state/`）下每个会话写
+文件，`statusLine` 也一起失效。没有这两项的话，按 Esc、拒绝权限或遇到 API 报错后，状态可能一直停在 `Working` 或 `Tool`，
+直到下一次发送提示。会让 Claude 继续干活的 Stop hook（比如 `/goal`）在继续时不触发任何事件，所以状态会显示 `Idle`，
+直到下一次调用工具。这些 hooks 在 `$XDG_CACHE_HOME/tally-hub/state/`（默认 `~/.cache/tally-hub/state/`）下每个会话写
 一个小文件。这些事件上已经有别的 hook 的话，把 tally-hub 这一项加在旁边即可。
 
 ### agy
