@@ -579,3 +579,41 @@ test("setup_windows: on Windows a settings file is rewritten in place (no rename
   assert.notEqual(statSync(file).ino, before);
   assert.deepEqual(readdirSync(dir), ["settings.json"]);
 });
+
+test("setup_claude: another letter case before ~/.claude or its settings.json exists is still one file", () => {
+  const probe = tmp();
+  mkdirSync(join(probe, "x"));
+  if (!existsSync(join(probe, "X"))) return; // a case-sensitive volume: different case is a different folder
+  for (const made of ["nothing", "folder only"] as const) {
+    const env = sandbox();
+    if (made === "folder only") mkdirSync(join(env.HOME!, ".claude"));
+    const r = setup({ ...env, CLAUDE_CONFIG_DIR: join(env.HOME!, ".CLAUDE") }, ["claude"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal((r.stdout.match(/settings\.json: /g) ?? []).length, 1, made);
+  }
+});
+
+test("setup_claude: a base settings.json linked into a read-only folder leaves the profile untouched", () => {
+  const env: NodeJS.ProcessEnv = { ...sandbox(), CLAUDE_CONFIG_DIR: tmp() };
+  const profile = join(env.CLAUDE_CONFIG_DIR!, "settings.json");
+  writeFileSync(profile, '{"theme":"dark"}');
+  const ro = tmp();
+  writeFileSync(join(ro, "settings.json"), "{}");
+  mkdirSync(join(env.HOME!, ".claude"));
+  symlinkSync(join(ro, "settings.json"), join(env.HOME!, ".claude", "settings.json"));
+  chmodSync(ro, 0o555);
+  const r = setup(env, ["claude"]);
+  chmodSync(ro, 0o755);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /^tally-hub: .*cannot be written: .* is read-only/);
+  assert.equal(readFileSync(profile, "utf8"), '{"theme":"dark"}');
+});
+
+test("setup_claude: away from Windows, setup replaces an existing settings file through a rename", () => {
+  const env = { ...sandbox(), CLAUDE_CONFIG_DIR: tmp() };
+  const file = join(env.CLAUDE_CONFIG_DIR!, "settings.json");
+  writeFileSync(file, "{}");
+  const before = statSync(file).ino;
+  assert.equal(setup(env, ["claude"]).status, 0);
+  assert.notEqual(statSync(file).ino, before);
+});
