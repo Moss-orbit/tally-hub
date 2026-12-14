@@ -161,6 +161,10 @@ test("cc_state: the hook writes the session's state and the status line shows it
     assert.equal(hook(event).status, 0);
     assert.equal(line(), `app │ ${state}`, event);
   }
+  hook("UserPromptSubmit");
+  const notAName = spawnSync(process.execPath, [BIN, "hook"], { input: JSON.stringify({ session_id: "abc-123", hook_event_name: ["Stop"] }), env });
+  assert.equal(notAName.status, 0);
+  assert.equal(line(), "app │ Working"); // only a string names an event
   const bad = hook("Stop", "../escape");
   assert.equal(bad.status, 1);
   assert.equal(existsSync(join(env.HOME!, ".cache", "tally-hub", "escape")), false);

@@ -327,3 +327,14 @@ test("cc_speed: a first block stamped before the request shows nothing, even ove
   ].join("\n");
   assert.equal(timing(skewed), "");
 });
+
+test("cc_speed: an unparseable first stamp shows nothing; a first block at the request time still counts", () => {
+  const timing = (tail: string) => plain(render({}, { ...noGit, transcriptTail: tail }));
+  const reply = (first: string) => [
+    entry({ type: "user", timestamp: tsAt(0), message: { content: "hi" } }),
+    entry({ type: "assistant", timestamp: first, message: { id: "m", usage: { output_tokens: 100 } } }),
+    entry({ type: "assistant", timestamp: tsAt(4), message: { id: "m", usage: { output_tokens: 100 } } }),
+  ].join("\n");
+  assert.equal(timing(reply("garbage")), "");
+  assert.equal(timing(reply(tsAt(0))), "25 tok/s");
+});
