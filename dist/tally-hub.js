@@ -1137,12 +1137,14 @@ function writable(file, fail2) {
       fail2(`${file} is read-only; nothing was written`);
     }
   }
-  let dir = existsSync2(file) ? dirname(realpathSync(file)) : dirname(file);
-  while (!existsSync2(dir)) dir = dirname(dir);
-  try {
-    accessSync(dir, constants.W_OK);
-  } catch {
-    fail2(`${file} cannot be written: ${dir} is read-only; nothing was written`);
+  const dirs = existsSync2(file) ? [dirname(file), dirname(realpathSync(file))] : [dirname(file)];
+  for (let dir of dirs) {
+    while (!existsSync2(dir)) dir = dirname(dir);
+    try {
+      accessSync(dir, constants.W_OK);
+    } catch {
+      fail2(`${file} cannot be written: ${dir} is read-only; nothing was written`);
+    }
   }
 }
 function settingsKey(file, platform) {
@@ -1159,9 +1161,13 @@ function save(file, existed, next, fail2) {
   const backup = `${file}.bak-tally-hub-${stamp2()}`;
   copyFileSync(target, backup, constants.COPYFILE_EXCL);
   console.log(`backup: ${backup}`);
+  replaceFile(target, next, process.platform);
+}
+function replaceFile(target, text, platform) {
+  if (platform === "win32") return writeFileSync(target, text);
   const mode = statSync3(target).mode & 511;
   const tmp = `${target}.${process.pid}.tmp`;
-  writeFileSync(tmp, next);
+  writeFileSync(tmp, text);
   chmodSync(tmp, mode);
   renameSync(tmp, target);
 }
@@ -1289,7 +1295,7 @@ function runSetup(args2, fail2) {
   const key = (f) => {
     let dir = resolve(dirname(f));
     while (!existsSync2(dir) && dirname(dir) !== dir) dir = dirname(dir);
-    const real = existsSync2(f) ? realpathSync(f) : join(realpathSync(dir), resolve(f).slice(dir.length));
+    const real = existsSync2(f) ? realpathSync.native(f) : join(realpathSync.native(dir), resolve(f).slice(dir.length));
     return settingsKey(real, process.platform);
   };
   const files = dirs.map((d) => join(d, "settings.json")).filter((f, i, all) => i === 0 || key(f) !== key(all[0]));

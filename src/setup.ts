@@ -58,7 +58,7 @@ const ours = (command: unknown) => typeof command === "string" && command.includ
 const stamp = () => new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").replace(".", "-").slice(0, 19);
 
 /**
- * The file (when it exists) and the folder that takes its backup, temp file or creation must be writable;
+ * The file (when it exists) and the folders that take its backup, temp file or creation must be writable;
  * checked for every file before any is written.
  */
 function writable(file: string, fail: Fail): void {
@@ -69,12 +69,15 @@ function writable(file: string, fail: Fail): void {
       fail(`${file} is read-only; nothing was written`);
     }
   }
-  let dir = existsSync(file) ? dirname(realpathSync(file)) : dirname(file);
-  while (!existsSync(dir)) dir = dirname(dir);
-  try {
-    accessSync(dir, constants.W_OK);
-  } catch {
-    fail(`${file} cannot be written: ${dir} is read-only; nothing was written`);
+  // the backup goes next to the file as named, the temp file next to its target (they differ for a link)
+  const dirs = existsSync(file) ? [dirname(file), dirname(realpathSync(file))] : [dirname(file)];
+  for (let dir of dirs) {
+    while (!existsSync(dir)) dir = dirname(dir);
+    try {
+      accessSync(dir, constants.W_OK);
+    } catch {
+      fail(`${file} cannot be written: ${dir} is read-only; nothing was written`);
+    }
   }
 }
 
@@ -95,9 +98,19 @@ function save(file: string, existed: boolean, next: string, fail: Fail): void {
   const backup = `${file}.bak-tally-hub-${stamp()}`;
   copyFileSync(target, backup, constants.COPYFILE_EXCL); // never replace an earlier backup
   console.log(`backup: ${backup}`);
+  replaceFile(target, next, process.platform);
+}
+
+/**
+ * spec setup_windows: a temp file renamed over the target, so it is never half-written; on Windows the target
+ * is rewritten in place instead, since a rename over a file another process holds open fails there (EPERM)
+ * and Claude Code and Orca watch settings files. The backup is already taken.
+ */
+export function replaceFile(target: string, text: string, platform: string): void {
+  if (platform === "win32") return writeFileSync(target, text);
   const mode = statSync(target).mode & 0o777;
   const tmp = `${target}.${process.pid}.tmp`;
-  writeFileSync(tmp, next);
+  writeFileSync(tmp, text);
   chmodSync(tmp, mode);
   renameSync(tmp, target);
 }
@@ -252,11 +265,12 @@ export function runSetup(args: string[], fail: Fail): void {
   // Orca rebuilds its profiles from it, and installs its own status line there the first time it has none
   const home = join(homedir(), ".claude");
   const dirs = [configDir("CLAUDE_CONFIG_DIR", home, fail), home];
-  // one settings file spelt two ways (a linked folder or file, a trailing slash, letter case on Windows) is one file
+  // one settings file spelt two ways (a linked folder or file, a trailing slash, a relative path, letter case) is one file
   const key = (f: string) => {
     let dir = resolve(dirname(f));
     while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
-    const real = existsSync(f) ? realpathSync(f) : join(realpathSync(dir), resolve(f).slice(dir.length));
+    // realpathSync.native returns the case on disk, so ~/.Claude on a case-insensitive volume is ~/.claude
+    const real = existsSync(f) ? realpathSync.native(f) : join(realpathSync.native(dir), resolve(f).slice(dir.length));
     return settingsKey(real, process.platform);
   };
   const files = dirs.map((d) => join(d, "settings.json")).filter((f, i, all) => i === 0 || key(f) !== key(all[0]));
@@ -266,9 +280,3 @@ export function runSetup(args: string[], fail: Fail): void {
 
 
 
-// stub: replaced in the next commit
-export function replaceFile(target: string, text: string, _platform: string): void {
-  const tmp = `${target}.${process.pid}.tmp`;
-  writeFileSync(tmp, text);
-  renameSync(tmp, target);
-}
