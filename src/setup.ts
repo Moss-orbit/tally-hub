@@ -109,12 +109,20 @@ function setupJson(host: "claude" | "agy", remove: boolean, fail: Fail): void {
   console.log(remove ? `${file}: statusLine removed` : `${file}: statusLine set to ${settings.statusLine.command}`);
 }
 
-/** JSON with object keys sorted, so two parsed TOML documents compare by meaning, not key order. */
+/** Integers as BigInt, so a 64-bit integer Codex accepts is read exactly rather than refused. */
+const toml = (text: string): Record<string, any> => parseToml(text, { integersAsBigInt: true });
+
+/**
+ * JSON with object keys sorted, so two parsed TOML documents compare by meaning, not key order. Dates arrive
+ * as their toJSON() text; BigInts are spelled out.
+ */
 const canon = (v: unknown): string =>
   JSON.stringify(v, (_k, x) =>
-    x && typeof x === "object" && !Array.isArray(x) && !(x instanceof Date)
-      ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]]))
-      : x,
+    typeof x === "bigint"
+      ? `${x}n`
+      : x && typeof x === "object" && !Array.isArray(x)
+        ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]]))
+        : x,
   );
 
 /**
@@ -128,7 +136,7 @@ function setupCodex(remove: boolean, fail: Fail): void {
   const text = existed ? readFileSync(file, "utf8") : "";
   let before: Record<string, any>;
   try {
-    before = parseToml(text);
+    before = toml(text);
   } catch (e) {
     fail(`${file} is not valid TOML (${(e as Error).message.split("\n")[0]}); nothing was written`);
   }
@@ -160,12 +168,13 @@ function setupCodex(remove: boolean, fail: Fail): void {
     next = `${base}${base === "" ? "" : "\n"}[tui]\n${line}\n`;
   }
 
-  const expected = structuredClone(before);
+  // a second parse, not structuredClone: cloning turns smol-toml's dates into plain Dates that print differently
+  const expected = toml(text);
   if (remove) delete expected.tui.status_line;
   else expected.tui = { ...(expected.tui ?? {}), status_line: CODEX_ITEMS };
   let after: unknown;
   try {
-    after = parseToml(next);
+    after = toml(next);
   } catch {
     after = undefined;
   }

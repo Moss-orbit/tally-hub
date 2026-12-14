@@ -1020,9 +1020,9 @@ function validateTablePeek(ctx, peek, ptr) {
   if (peek === null || ctx.uk === 2)
     TomlError.x(peek === null ? "trying to redefine an already defined table or value" : "document contains an unsafe property", ctx, ptr);
 }
-function parse(toml, options = {}) {
+function parse(toml2, options = {}) {
   let ctx = {
-    s: toml,
+    s: toml2,
     p: 0,
     d: options.maxDepth ?? 1e3,
     bi: options.integersAsBigInt ?? false,
@@ -1035,12 +1035,12 @@ function parse(toml, options = {}) {
   let skipping = false;
   let tbl = res;
   let m = meta;
-  if (toml.charCodeAt(0) === 65279)
+  if (toml2.charCodeAt(0) === 65279)
     ctx.p++;
   skipVoid(ctx);
-  while (ctx.p < toml.length) {
-    if (toml.charCodeAt(ctx.p) === 91) {
-      let isTableArray = toml.charCodeAt(++ctx.p) === 91;
+  while (ctx.p < toml2.length) {
+    if (toml2.charCodeAt(ctx.p) === 91) {
+      let isTableArray = toml2.charCodeAt(++ctx.p) === 91;
       tmp = ctx.p += +isTableArray;
       skipping = false;
       let k = parseKey(
@@ -1049,7 +1049,7 @@ function parse(toml, options = {}) {
         /* ] */
       );
       if (isTableArray) {
-        if (toml.charCodeAt(ctx.p) !== 93) {
+        if (toml2.charCodeAt(ctx.p) !== 93) {
           TomlError.x("expected end of table array declaration", ctx);
         }
         ctx.p++;
@@ -1088,7 +1088,7 @@ function parse(toml, options = {}) {
         p[1][p[0]] = v;
     }
     skipVoid(ctx, true);
-    if (ctx.p < toml.length && (tmp = toml.charCodeAt(ctx.p)) !== 10 && (tmp !== 13 || toml.charCodeAt(ctx.p + 1) !== 10)) {
+    if (ctx.p < toml2.length && (tmp = toml2.charCodeAt(ctx.p)) !== 10 && (tmp !== 13 || toml2.charCodeAt(ctx.p + 1) !== 10)) {
       TomlError.x("each key-value declaration must be followed by an end-of-line", ctx);
     }
     skipVoid(ctx);
@@ -1177,9 +1177,10 @@ function setupJson(host, remove, fail2) {
   console.log(`previous statusLine: ${previous ?? "none"}`);
   console.log(remove ? `${file}: statusLine removed` : `${file}: statusLine set to ${settings.statusLine.command}`);
 }
+var toml = (text) => parse(text, { integersAsBigInt: true });
 var canon = (v) => JSON.stringify(
   v,
-  (_k, x) => x && typeof x === "object" && !Array.isArray(x) && !(x instanceof Date) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x
+  (_k, x) => typeof x === "bigint" ? `${x}n` : x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x
 );
 function setupCodex(remove, fail2) {
   const file = join(configDir("CODEX_HOME", join(homedir(), ".codex"), fail2), "config.toml");
@@ -1187,7 +1188,7 @@ function setupCodex(remove, fail2) {
   const text = existed ? readFileSync(file, "utf8") : "";
   let before;
   try {
-    before = parse(text);
+    before = toml(text);
   } catch (e) {
     fail2(`${file} is not valid TOML (${e.message.split("\n")[0]}); nothing was written`);
   }
@@ -1220,12 +1221,12 @@ function setupCodex(remove, fail2) {
 ${line}
 `;
   }
-  const expected = structuredClone(before);
+  const expected = toml(text);
   if (remove) delete expected.tui.status_line;
   else expected.tui = { ...expected.tui ?? {}, status_line: CODEX_ITEMS };
   let after;
   try {
-    after = parse(next);
+    after = toml(next);
   } catch {
     after = void 0;
   }
