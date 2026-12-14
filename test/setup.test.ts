@@ -279,3 +279,74 @@ test("setup_codex: an inline or dotted tui table is refused, nothing written", (
     assert.equal(readFileSync(file, "utf8"), content);
   }
 });
+
+test("setup_codex: writes that would change any other value or break the file are refused, nothing written", () => {
+  const cases = [
+    '[tui]\nstatus_line = [ # pick from /statusline ]\n  "model-with-reasoning",\n  "git-branch",\n]\n', // bracket in a comment
+    '[tui]\nmatrix = [\n  [1, 2],\n]\nstatus_line = ["git-branch"]\n', // a continuation line starting with [
+    '[tui]\n"status_line" = ["git-branch"]\n', // quoted key
+    '["tui"]\nanimations = true\n', // quoted header
+    'instructions = """\n[tui]\nstatus_line = ["x"]\n"""\n', // [tui] inside a multi-line string
+    '[tui]\nstatus_line = [\n  "git-branch",\n', // unterminated array
+    'not = toml = at all\n', // not TOML
+  ];
+  for (const content of cases) {
+    const env = { ...sandbox(), CODEX_HOME: tmp() };
+    const file = join(env.CODEX_HOME!, "config.toml");
+    writeFileSync(file, content);
+    const r = setup(env, ["codex"]);
+    assert.equal(r.status, 1, content);
+    assert.match(r.stderr, /^tally-hub: .*config\.toml/, content);
+    assert.equal(readFileSync(file, "utf8"), content, content);
+    assert.equal(readdirSync(env.CODEX_HOME!).filter((f) => f.startsWith("config.toml.bak")).length, 0, content);
+  }
+});
+
+test("setup_codex: a commented header, a commented-out key and a later table's status_line are handled right", () => {
+  const run = (content: string) => {
+    const env = { ...sandbox(), CODEX_HOME: tmp() };
+    const file = join(env.CODEX_HOME!, "config.toml");
+    writeFileSync(file, content);
+    const r = setup(env, ["codex"]);
+    assert.equal(r.status, 0, `${content}\n${r.stderr}`);
+    return readFileSync(file, "utf8");
+  };
+  assert.equal(run('[tui] # display\ntheme = "dark"\n'), `[tui] # display\nstatus_line = ${CODEX_ITEMS}\ntheme = "dark"\n`);
+  assert.equal(run('[tui]\n# status_line = ["git-branch"]\n'), `[tui]\nstatus_line = ${CODEX_ITEMS}\n# status_line = ["git-branch"]\n`);
+  assert.equal(run('[tui]\ntheme = "dark"\n\n[profiles.work]\nstatus_line = "keep"\n'),
+    `[tui]\nstatus_line = ${CODEX_ITEMS}\ntheme = "dark"\n\n[profiles.work]\nstatus_line = "keep"\n`);
+});
+
+test("setup_codex: tally-hub's list written another way counts as already set", () => {
+  const env = { ...sandbox(), CODEX_HOME: tmp() };
+  const file = join(env.CODEX_HOME!, "config.toml");
+  const multi = `[tui]\nstatus_line = [\n${JSON.parse(CODEX_ITEMS).map((i: string) => `  '${i}',`).join("\n")}\n] # tally-hub\n`;
+  writeFileSync(file, multi);
+  assert.match(setup(env, ["codex"]).stdout, /already set/);
+  assert.equal(readFileSync(file, "utf8"), multi);
+});
+
+test("setup_claude: setting keeps the replaced statusLine's other keys, and a different type is rewritten", () => {
+  const env = { ...sandbox(), CLAUDE_CONFIG_DIR: tmp() };
+  const file = join(env.CLAUDE_CONFIG_DIR!, "settings.json");
+  writeFileSync(file, JSON.stringify({ statusLine: { type: "command", command: "old-hud", padding: 2 } }));
+  setup(env, ["claude"]);
+  assert.equal(json(file).statusLine.padding, 2);
+  const command = json(file).statusLine.command;
+  writeFileSync(file, JSON.stringify({ statusLine: { type: "static", command } }));
+  setup(env, ["claude"]);
+  assert.equal(json(file).statusLine.type, "command");
+});
+
+test("setup_errors: a read-only settings file is refused, nothing written", () => {
+  const env = { ...sandbox(), CLAUDE_CONFIG_DIR: tmp() };
+  const file = join(env.CLAUDE_CONFIG_DIR!, "settings.json");
+  writeFileSync(file, '{"theme":"dark"}');
+  chmodSync(file, 0o444);
+  const r = setup(env, ["claude"]);
+  chmodSync(file, 0o644);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /^tally-hub: .*settings\.json is read-only/);
+  assert.equal(readFileSync(file, "utf8"), '{"theme":"dark"}');
+  assert.equal(backups(env.CLAUDE_CONFIG_DIR!).length, 0);
+});
