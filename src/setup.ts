@@ -200,3 +200,11 @@ export function runSetup(args: string[], fail: Fail): void {
   }
   setupJson(host, remove, fail);
 }
+
+// stubs: replaced in the next commit
+export function statusLineCommandFor(host: "claude" | "agy", bundle: string, node: string, _platform: string): string {
+  return `${bundle}${host}${node}`;
+}
+export function nodeOnPath(_pathEnv: string, _platform: string, _isFile: (p: string) => boolean): boolean {
+  return false;
+}

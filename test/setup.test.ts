@@ -5,6 +5,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { HOOK_STATE } from "../src/hookstate.ts";
+import { nodeOnPath, statusLineCommandFor } from "../src/setup.ts";
 
 const BIN = join(import.meta.dirname, "..", "dist", "tally-hub.js");
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "tally-hub-setup-")));
@@ -425,4 +426,53 @@ test("setup_agy: the setup command is Claude Code's alone, so agy installs no se
   const commands: string[] = json(join(root, ".claude-plugin", "plugin.json")).commands;
   assert.deepEqual(commands, ["./claude/commands/setup.md"]);
   for (const c of commands) assert.match(readFileSync(join(root, c), "utf8"), /setup claude \$ARGUMENTS/);
+});
+
+test("setup_windows: a Windows plugin-cache bundle gets the newest-version command, with forward slashes", () => {
+  const bundle = "C:\\Users\\admin\\.claude\\plugins\\cache\\tally-hub\\tally-hub\\0.1.0\\dist\\tally-hub.js";
+  const command = statusLineCommandFor("claude", bundle, "C:\\nvm4w\\nodejs\\node.exe", "win32");
+  assert.equal(command,
+    "d=$(printf '%s\\n' C:/Users/admin/.claude/plugins/cache/tally-hub/tally-hub/*/ | sort -V | tail -1); " +
+    'exec C:/nvm4w/nodejs/node.exe "${d}dist/tally-hub.js"');
+  assert.equal(statusLineCommandFor("agy", "C:\\Users\\a b\\tally-hub.js", "C:\\node\\node.exe", "win32"), "C:/node/node.exe 'C:/Users/a b/tally-hub.js'");
+  assert.equal(statusLineCommandFor("agy", "/opt/t/tally-hub.js", "/usr/bin/node", "darwin"), "/usr/bin/node /opt/t/tally-hub.js");
+});
+
+test("setup_windows: node on PATH is node.exe on Windows and node elsewhere", () => {
+  const files = new Set(["C:\\nvm4w\\nodejs\\node.exe", "/usr/local/bin/node"]);
+  const isFile = (p: string) => files.has(p);
+  assert.equal(nodeOnPath("C:\\Windows;C:\\nvm4w\\nodejs", "win32", isFile), true);
+  assert.equal(nodeOnPath("C:\\Windows", "win32", isFile), false);
+  assert.equal(nodeOnPath("/usr/bin:/usr/local/bin", "darwin", isFile), true);
+  assert.equal(nodeOnPath("/usr/bin", "darwin", isFile), false);
+});
+
+test("setup_claude: with CLAUDE_CONFIG_DIR elsewhere, ~/.claude/settings.json is set and removed too", () => {
+  const env: NodeJS.ProcessEnv = { ...sandbox(), CLAUDE_CONFIG_DIR: tmp() };
+  const profile = join(env.CLAUDE_CONFIG_DIR!, "settings.json");
+  const base = join(env.HOME!, ".claude", "settings.json");
+  mkdirSync(dirname(base), { recursive: true });
+  writeFileSync(base, JSON.stringify({ statusLine: { type: "command", command: "orca-wrapper.cmd" }, theme: "dark" }));
+  const r = setup(env, ["claude"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(json(base).theme, "dark");
+  assert.equal(json(base).statusLine.command, json(profile).statusLine.command);
+  assert.match(r.stdout, /orca-wrapper\.cmd/);
+  assert.equal(backups(dirname(base)).length, 1);
+  assert.equal(setup(env, ["claude"]).status, 0);
+  assert.equal(backups(dirname(base)).length, 1);
+  assert.equal(setup(env, ["claude", "--remove"]).status, 0);
+  assert.equal(json(base).statusLine, undefined);
+  assert.equal(json(profile).statusLine, undefined);
+});
+
+test("setup_claude: a CLAUDE_CONFIG_DIR that is ~/.claude itself (or links to it) is written once", () => {
+  const env = sandbox();
+  const base = join(env.HOME!, ".claude");
+  mkdirSync(base, { recursive: true });
+  const link = join(tmp(), "profile");
+  symlinkSync(base, link);
+  const r = setup({ ...env, CLAUDE_CONFIG_DIR: link }, ["claude"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal((r.stdout.match(/statusLine set to/g) ?? []).length, 1);
 });
