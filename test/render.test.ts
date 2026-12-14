@@ -178,15 +178,15 @@ const transcript = [
   entry({ type: "session-owner" }),
 ].join("\n");
 
-test("icons: every segment carries its Nerd Font icon by default", () => {
+test("cc_full + icons: every segment carries its Nerd Font icon by default", () => {
   const out = plain(
     render(fullCc, { now: NOW, git: { branch: "main", dirty: true }, icons: true, claudeConfig: maxConfig, state: "Working", transcriptTail: transcript }),
   );
   assert.equal(
     out,
-    " Opus 4.5 |  Max 5x │  tally-hub │  main* │  Working │  $3.21 │  16m\n" +
+    " Opus 4.5 |  Team Premium │  tally-hub │  main* │  Working │  $3.21 │  16m\n" +
       "Context █████░░░░░ 48% (96k/200k) │ Usage  ████████░░ 82% (↻ 1h 52m) |  █░░░░░░░░░ 13% (↻ 4d 21h)\n" +
-      "Tokens 119k [in 100k (96% cached) · out 19k] │ TTFT 2.1s │ 86 tok/s",
+      "Tokens 119k [in 100k (96% cached) · out 19k] │ 86 tok/s",
   );
 });
 
@@ -195,16 +195,19 @@ test("no_icons: no icon glyphs, windows labelled 5h and Weekly", () => {
   assert.doesNotMatch(out, /[-]/);
   assert.equal(
     plain(out),
-    "Opus 4.5 | Max 5x │ tally-hub │ Working │ $3.21 │ 16m\n" +
+    "Opus 4.5 | Team Premium │ tally-hub │ Working │ $3.21 │ 16m\n" +
       "Context █████░░░░░ 48% (96k/200k) │ Usage 5h ████████░░ 82% (↻ 1h 52m) | Weekly █░░░░░░░░░ 13% (↻ 4d 21h)\n" +
-      "Tokens 119k [in 100k (96% cached) · out 19k] │ TTFT 2.1s │ 86 tok/s",
+      "Tokens 119k [in 100k (96% cached) · out 19k] │ 86 tok/s",
   );
 });
 
 test("cc_plan: rate-limit tier wins, else organization type, else omitted", () => {
   const plan = (oauthAccount: object | undefined) =>
     plain(render({ model: { display_name: "Opus" } }, { ...noGit, claudeConfig: oauthAccount && { oauthAccount } })).split("\n")[0];
-  assert.equal(plan({ organizationType: "claude_team", userRateLimitTier: "default_claude_max_20x" }), "Opus | Max 20x");
+  assert.equal(plan({ organizationType: "claude_max", userRateLimitTier: "default_claude_max_20x" }), "Opus | Max 20x");
+  assert.equal(plan({ organizationType: "claude_max", userRateLimitTier: "default_claude_max_5x" }), "Opus | Max 5x");
+  assert.equal(plan({ organizationType: "claude_team", userRateLimitTier: "default_claude_max_5x" }), "Opus | Team Premium");
+  assert.equal(plan({ organizationType: "constructor" }), "Opus");
   assert.equal(plan({ organizationType: "claude_team", userRateLimitTier: "default_raven" }), "Opus | Team");
   assert.equal(plan({ organizationType: "claude_pro" }), "Opus | Pro");
   assert.equal(plan({ organizationType: "claude_max" }), "Opus | Max");
@@ -232,14 +235,14 @@ test("cc_tokens: no current_usage, no Tokens segment", () => {
   assert.equal(out, "Context █░░░░░░░░░ 5%");
 });
 
-test("cc_speed: TTFT from the request start; spans under 0.5s show no speed; unreadable tails show nothing", () => {
+test("cc_speed: speed from the request start; spans under 0.5s show no speed; unreadable tails show nothing", () => {
   const timing = (tail: string) => plain(render({}, { ...noGit, transcriptTail: tail }));
-  assert.equal(timing(transcript), "TTFT 2.1s │ 86 tok/s");
+  assert.equal(timing(transcript), "86 tok/s");
   const quick = [
     entry({ type: "user", timestamp: tsAt(0), message: { content: "hi" } }),
     entry({ type: "assistant", timestamp: tsAt(0.3), message: { id: "m", usage: { output_tokens: 3 } } }),
   ].join("\n");
-  assert.equal(timing(quick), "TTFT 0.3s");
+  assert.equal(timing(quick), "");
   assert.equal(timing("not json\n{}"), "");
 });
 
@@ -253,4 +256,51 @@ test("cc_tokens: under 10k keeps one decimal; the cache rate never rounds up to 
     context_window: { current_usage: { input_tokens: 4, cache_creation_input_tokens: 9, cache_read_input_tokens: 205035, output_tokens: 1363 } },
   };
   assert.equal(plain(render(p, noGit)), "Tokens 206k [in 205k (99% cached) · out 1.4k]");
+});
+
+test("cc_speed: API error entries are not responses; a 0.5s span still shows speed", () => {
+  const timing = (tail: string) => plain(render({}, { ...noGit, transcriptTail: tail }));
+  const withError = [
+    transcript,
+    entry({ type: "user", timestamp: tsAt(20), message: { content: "again" } }),
+    entry({ type: "assistant", isApiErrorMessage: true, timestamp: tsAt(21), message: { id: "e1", model: "<synthetic>", usage: { output_tokens: 0 } } }),
+  ].join("\n");
+  assert.equal(timing(withError), "86 tok/s");
+  const halfSecond = [
+    entry({ type: "user", timestamp: tsAt(0), message: { content: "hi" } }),
+    entry({ type: "assistant", timestamp: tsAt(0.5), message: { id: "m", usage: { output_tokens: 10 } } }),
+  ].join("\n");
+  assert.equal(timing(halfSecond), "20 tok/s");
+});
+
+test("cc_speed: no request before the response, or a response stamped before it, shows nothing", () => {
+  const timing = (tail: string) => plain(render({}, { ...noGit, transcriptTail: tail }));
+  const noStart = entry({ type: "assistant", timestamp: tsAt(5), message: { id: "m", usage: { output_tokens: 10 } } });
+  assert.equal(timing(noStart), "");
+  const backwards = [
+    entry({ type: "user", timestamp: tsAt(5), message: { content: "hi" } }),
+    entry({ type: "assistant", timestamp: tsAt(1), message: { id: "m", usage: { output_tokens: 10 } } }),
+  ].join("\n");
+  assert.equal(timing(backwards), "");
+});
+
+test("model_name: every parenthesised group unwraps on its own", () => {
+  const agy = { product: "antigravity", model: { display_name: "Gemini 3 Pro (High) (Preview)" } };
+  assert.equal(plain(render(agy, noGit)), "3 Pro High Preview");
+});
+
+test("cc_tokens: an all-zero current_usage (after /compact) is empty", () => {
+  const p = { context_window: { current_usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 } } };
+  assert.equal(plain(render(p, noGit)), "");
+});
+
+test("agy_bucket: claude, gpt or oss anywhere in the name, each on its own", () => {
+  const usage = (model: string) => plain(render(agyPayload(model), noGit)).split("\n")[1].split(" │ ")[1];
+  const thirdParty = "Usage 5h ░░░░░░░░░░ 0% (↻ 5h 0m) | Weekly █████░░░░░ 50% (↻ 2d 0h)";
+  for (const model of ["Anthropic Claude 4", "OpenAI GPT-5", "OSS 120B", "gpt 5 mini"]) assert.equal(usage(model), thirdParty, model);
+});
+
+test("cc_full: any product other than antigravity is Claude Code; agy never shows a cost", () => {
+  assert.equal(plain(render({ product: "claude-code", cost: { total_cost_usd: 1 } }, noGit)), "$1.00");
+  assert.equal(plain(render({ product: "antigravity", cost: { total_cost_usd: 1 } }, noGit)), "");
 });

@@ -61,6 +61,9 @@ const fakeGit = (script: string) => {
   chmodSync(join(bin, "git"), 0o755);
   return { ...sandbox(), PATH: `${bin}:${process.env.PATH}` };
 };
+// macOS scans a new executable on its first run (~300 ms, the whole git budget): run it once first
+// in tests where git must finish in time.
+const warm = (env: NodeJS.ProcessEnv) => spawnSync("git", [], { env, timeout: 5000, stdio: "ignore" });
 const gitIn = (dir: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir, stdio: "ignore" });
 
@@ -95,7 +98,10 @@ test("no_git: a git that ignores SIGTERM is still cut off at the cap", () => {
 
 test("git_safety: output over 1 MiB still yields the branch", () => {
   const dir = tmp();
-  const env = fakeGit("printf '# branch.head big\\n'; head -c 2000000 /dev/zero | tr '\\0' 'x'; printf '\\n'");
+  const big = join(tmp(), "status.txt");
+  writeFileSync(big, "# branch.head big\n" + "x".repeat(2_000_000) + "\n");
+  const env = fakeGit(`exec cat '${big}'`);
+  warm(env);
   assert.equal(plain(run(payload(dir), env).stdout).trim(), `Opus 4.5 │ ${basename(dir)} │ big*`);
 });
 
@@ -149,9 +155,13 @@ test("cc_state: the hook writes the session's state and the status line shows it
   }
   assert.equal(hook("Notification").status, 0);
   assert.equal(line(), "app │ Idle");
+  for (const [event, state] of [["UserPromptSubmit", "Working"], ["Interrupt", "Idle"], ["PreToolUse", "Tool"], ["PostToolUseFailure", "Working"], ["StopFailure", "Idle"]]) {
+    assert.equal(hook(event).status, 0);
+    assert.equal(line(), `app │ ${state}`, event);
+  }
   const bad = hook("Stop", "../escape");
   assert.equal(bad.status, 1);
-  assert.equal(existsSync(join(env.HOME!, ".cache", "escape")), false);
+  assert.equal(existsSync(join(env.HOME!, ".cache", "tally-hub", "escape")), false);
 });
 
 test("cc_plan: read from .claude.json in HOME or CLAUDE_CONFIG_DIR; a half-written file omits it", () => {
@@ -180,7 +190,7 @@ test("cc_speed: timing comes from the end of a large transcript", () => {
   ].join("\n");
   writeFileSync(join(dir, "t.jsonl"), pad + lines + "\n");
   const r = run(JSON.stringify({ transcript_path: join(dir, "t.jsonl") }));
-  assert.equal(plain(r.stdout).trim(), "TTFT 1.5s │ 100 tok/s");
+  assert.equal(plain(r.stdout).trim(), "100 tok/s");
   assert.equal(plain(run(JSON.stringify({ transcript_path: join(dir, "missing.jsonl") })).stdout).trim(), "");
 });
 
@@ -192,5 +202,55 @@ test("duration: agy counts from its conversation database", () => {
   const agy = (id: string) => plain(run(JSON.stringify({ product: "antigravity", conversation_id: id }), env).stdout).trim();
   assert.equal(agy("c0ffee"), "0m");
   assert.equal(agy("unknown"), "");
-  assert.equal(agy("../../../etc"), "");
+  writeFileSync(join(env.HOME!, ".gemini", "antigravity-cli", "outside.db"), "");
+  assert.equal(agy("../outside"), "");
+});
+
+test("cc_state: the state lives under XDG_CACHE_HOME when it is set", () => {
+  const env = { ...sandbox(), XDG_CACHE_HOME: tmp() };
+  spawnSync(process.execPath, [BIN, "hook"], { input: JSON.stringify({ session_id: "s1", hook_event_name: "PreToolUse" }), env });
+  assert.equal(readFileSync(join(env.XDG_CACHE_HOME, "tally-hub", "state", "s1"), "utf8"), "Tool");
+  assert.equal(existsSync(join(env.HOME!, ".cache")), false);
+  assert.equal(plain(run(JSON.stringify({ session_id: "s1" }), env).stdout).trim(), "Tool");
+});
+
+test("bad_stdin: the hook names its own payload in the error", () => {
+  const r = spawnSync(process.execPath, [BIN, "hook"], { input: "", env: sandbox(), encoding: "utf8" });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /^tally-hub: stdin is not a hook payload: \S/);
+});
+
+test("git_safety: a git killed by a signal omits the branch", () => {
+  const dir = tmp();
+  const env = fakeGit("kill -SEGV $$");
+  warm(env);
+  const r = run(payload(dir), env);
+  assert.equal(r.status, 0);
+  assert.equal(plain(r.stdout).trim(), `Opus 4.5 │ ${basename(dir)}`);
+});
+
+test("side_files: unreadable or corrupt optional files drop their segment and say why on stderr", () => {
+  const env = sandbox();
+  const dir = tmp();
+  writeFileSync(join(env.HOME!, ".claude.json"), JSON.stringify({ oauthAccount: { organizationType: "claude_pro" } }));
+  chmodSync(join(env.HOME!, ".claude.json"), 0o000);
+  const p = JSON.stringify({ model: { display_name: "Opus 4.5" }, transcript_path: dir, cost: { total_cost_usd: 1 } });
+  const r = run(p, env);
+  assert.equal(r.status, 0);
+  assert.equal(plain(r.stdout).trim(), "Opus 4.5 │ $1.00");
+  assert.match(r.stderr, /\.claude\.json.*EACCES/);
+  assert.match(r.stderr, /transcript.*EISDIR/);
+  chmodSync(join(env.HOME!, ".claude.json"), 0o644);
+  writeFileSync(join(env.HOME!, ".claude.json"), '{"oauthAccount": {"organizationType');
+  const torn = run(JSON.stringify({ model: { display_name: "Opus 4.5" } }), env);
+  assert.equal(plain(torn.stdout).trim(), "Opus 4.5");
+  assert.match(torn.stderr, /\.claude\.json.*JSON/);
+  const conv = join(env.HOME!, ".gemini", "antigravity-cli", "conversations");
+  mkdirSync(conv, { recursive: true });
+  chmodSync(conv, 0o000);
+  const agy = run(JSON.stringify({ product: "antigravity", conversation_id: "c1", plan_tier: "Google AI Pro" }), env);
+  chmodSync(conv, 0o755);
+  assert.equal(agy.status, 0);
+  assert.equal(plain(agy.stdout).trim(), "Pro");
+  assert.match(agy.stderr, /conversation database.*EACCES/);
 });
