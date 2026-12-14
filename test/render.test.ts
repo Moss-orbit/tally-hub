@@ -85,3 +85,12 @@ test("countdown: under an hour shows minutes; a past reset hides the countdown",
   };
   assert.equal(plain(render(p, { now: NOW, git: null })), "Usage █████░░░░░ 50% (↻ 52m) | █████░░░░░ 50%");
 });
+
+test("bar_color: green under 70, yellow 70-89, red from 90", () => {
+  const ctx = (used: number) =>
+    render({ context_window: { used_percentage: used } }, { now: NOW, git: null });
+  assert.equal(ctx(69), "Context \x1b[32m███████░░░\x1b[0m 69%");
+  assert.equal(ctx(70), "Context \x1b[33m███████░░░\x1b[0m 70%");
+  assert.equal(ctx(89), "Context \x1b[33m█████████░\x1b[0m 89%");
+  assert.equal(ctx(90), "Context \x1b[31m█████████░\x1b[0m 90%");
+});
