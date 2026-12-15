@@ -283,3 +283,8 @@ export function runSetup(args: string[], fail: Fail): void {
 
 
 
+
+// stub: replaced in the next commit
+export function volumeIgnoresCase(_dir: string, _exists: (p: string) => boolean, _real: (p: string) => string): boolean {
+  return process.platform === "darwin" || process.platform === "win32";
+}

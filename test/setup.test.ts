@@ -5,7 +5,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { HOOK_STATE } from "../src/hookstate.ts";
-import { nodeOnPath, replaceFile, settingsKey, statusLineCommandFor } from "../src/setup.ts";
+import { nodeOnPath, replaceFile, settingsKey, statusLineCommandFor, volumeIgnoresCase } from "../src/setup.ts";
 
 const BIN = join(import.meta.dirname, "..", "dist", "tally-hub.js");
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "tally-hub-setup-")));
@@ -580,10 +580,10 @@ test("setup_windows: on Windows a settings file is rewritten in place (no rename
   assert.deepEqual(readdirSync(dir), ["settings.json"]);
 });
 
-test("setup_claude: another letter case before ~/.claude or its settings.json exists is still one file", () => {
+test("setup_claude: another letter case before ~/.claude or its settings.json exists is still one file", (t) => {
   const probe = tmp();
   mkdirSync(join(probe, "x"));
-  if (!existsSync(join(probe, "X"))) return; // a case-sensitive volume: different case is a different folder
+  if (!existsSync(join(probe, "X"))) return t.skip("a case-sensitive volume: another case is another folder");
   for (const made of ["nothing", "folder only"] as const) {
     const env = sandbox();
     if (made === "folder only") mkdirSync(join(env.HOME!, ".claude"));
@@ -616,4 +616,16 @@ test("setup_claude: away from Windows, setup replaces an existing settings file 
   const before = statSync(file).ino;
   assert.equal(setup(env, ["claude"]).status, 0);
   assert.notEqual(statSync(file).ino, before);
+});
+
+test("setup_claude: whether case is ignored is read from the volume, not the platform", () => {
+  // a fake case-insensitive volume: /Home and /home are one folder
+  const insensitive = new Map([["/home/u", "/home/u"], ["/Home/U", "/home/u"], ["/home/U", "/home/u"], ["/Home/u", "/home/u"]]);
+  assert.equal(volumeIgnoresCase("/home/u", (p) => insensitive.has(p), (p) => insensitive.get(p)!), true);
+  // a fake case-sensitive volume: only /home/u exists
+  const sensitive = new Map([["/home/u", "/home/u"]]);
+  assert.equal(volumeIgnoresCase("/home/u", (p) => sensitive.has(p), (p) => sensitive.get(p)!), false);
+  // a folder whose name has no letters cannot tell: treated as case-sensitive, so no two files are merged
+  const digits = new Map([["/1/2", "/1/2"]]);
+  assert.equal(volumeIgnoresCase("/1/2", (p) => digits.has(p), (p) => digits.get(p)!), false);
 });
