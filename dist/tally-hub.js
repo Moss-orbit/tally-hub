@@ -1154,6 +1154,13 @@ function volumeIgnoresCase(dir, exists, real) {
   const flipped = join(dirname(dir), other);
   return exists(flipped) && real(flipped) === real(dir);
 }
+function settingsFileKey(f, platform, exists, real) {
+  let dir = resolve(dirname(f));
+  while (!exists(dir) && dirname(dir) !== dir) dir = dirname(dir);
+  const tail = resolve(f).slice(dir.length);
+  const full = exists(f) ? real(f) : join(real(dir), volumeIgnoresCase(dir, exists, real) ? tail.toLowerCase() : tail);
+  return settingsKey(full, platform);
+}
 function settingsKey(file, platform) {
   return platform === "win32" ? file.toLowerCase() : file;
 }
@@ -1299,14 +1306,7 @@ function runSetup(args2, fail2) {
   }
   const home = join(homedir(), ".claude");
   const dirs = [configDir("CLAUDE_CONFIG_DIR", home, fail2), home];
-  const key = (f) => {
-    let dir = resolve(dirname(f));
-    while (!existsSync2(dir) && dirname(dir) !== dir) dir = dirname(dir);
-    const tail = resolve(f).slice(dir.length);
-    const ignoresCase = volumeIgnoresCase(dir, existsSync2, (p) => realpathSync.native(p));
-    const real = existsSync2(f) ? realpathSync.native(f) : join(realpathSync.native(dir), ignoresCase ? tail.toLowerCase() : tail);
-    return settingsKey(real, process.platform);
-  };
+  const key = (f) => settingsFileKey(f, process.platform, existsSync2, (p) => realpathSync.native(p));
   const files = dirs.map((d) => join(d, "settings.json")).filter((f, i, all) => i === 0 || key(f) !== key(all[0]));
   applyPlans(files.map((f) => planJson(host, f, remove, fail2)), fail2);
 }

@@ -94,6 +94,19 @@ export function volumeIgnoresCase(dir: string, exists: (p: string) => boolean, r
   return exists(flipped) && real(flipped) === real(dir);
 }
 
+/**
+ * spec setup_claude: the key under which two settings paths are one file. `real` is realpathSync.native, which
+ * returns the case on disk, so ~/.Claude on a case-insensitive volume is ~/.claude; the part that does not exist
+ * yet has no case on disk and is compared without case only where the volume ignores case.
+ */
+export function settingsFileKey(f: string, platform: string, exists: (p: string) => boolean, real: (p: string) => string): string {
+  let dir = resolve(dirname(f));
+  while (!exists(dir) && dirname(dir) !== dir) dir = dirname(dir);
+  const tail = resolve(f).slice(dir.length);
+  const full = exists(f) ? real(f) : join(real(dir), volumeIgnoresCase(dir, exists, real) ? tail.toLowerCase() : tail);
+  return settingsKey(full, platform);
+}
+
 /** spec setup_claude / setup_windows: one settings file however it is spelt (a link, a trailing slash, case on Windows). */
 export function settingsKey(file: string, platform: string): string {
   return platform === "win32" ? file.toLowerCase() : file;
@@ -279,16 +292,7 @@ export function runSetup(args: string[], fail: Fail): void {
   const home = join(homedir(), ".claude");
   const dirs = [configDir("CLAUDE_CONFIG_DIR", home, fail), home];
   // one settings file spelt two ways (a linked folder or file, a trailing slash, a relative path, letter case) is one file
-  const key = (f: string) => {
-    let dir = resolve(dirname(f));
-    while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
-    // realpathSync.native returns the case on disk, so ~/.Claude on a case-insensitive volume is ~/.claude
-    // the part that does not exist yet has no case on disk: compare it without case where the volume ignores case
-    const tail = resolve(f).slice(dir.length);
-    const ignoresCase = volumeIgnoresCase(dir, existsSync, (p) => realpathSync.native(p));
-    const real = existsSync(f) ? realpathSync.native(f) : join(realpathSync.native(dir), ignoresCase ? tail.toLowerCase() : tail);
-    return settingsKey(real, process.platform);
-  };
+  const key = (f: string) => settingsFileKey(f, process.platform, existsSync, (p) => realpathSync.native(p));
   const files = dirs.map((d) => join(d, "settings.json")).filter((f, i, all) => i === 0 || key(f) !== key(all[0]));
   // every file is checked before any is written, so a failure leaves none half-changed
   applyPlans(files.map((f) => planJson(host, f, remove, fail)), fail);
@@ -298,7 +302,3 @@ export function runSetup(args: string[], fail: Fail): void {
 
 
 
-// stub: replaced in the next commit
-export function settingsFileKey(f: string, _platform: string, _exists: (p: string) => boolean, _real: (p: string) => string): string {
-  return f;
-}
