@@ -32,7 +32,12 @@ const agyPayload = (model: string) => ({
   product: "antigravity",
   model: { id: model, display_name: model },
   workspace: { current_dir: "/Users/x/proj/my-app", project_dir: "/Users/x/proj/my-app" },
-  context_window: { used_percentage: 12.39, total_input_tokens: 125000, context_window_size: 1048576 },
+  context_window: {
+    used_percentage: 12.39,
+    total_input_tokens: 125000,
+    context_window_size: 1048576,
+    current_usage: { input_tokens: 5000, cache_creation_input_tokens: 0, cache_read_input_tokens: 120000, output_tokens: 300 },
+  },
   plan_tier: "Google AI Pro",
   agent_state: "idle",
   quota: {
@@ -435,4 +440,79 @@ test("cc_speed: a response without an output count shows no speed", () => {
     entry({ type: "assistant", timestamp: tsAt(4), message: { id: "m", usage: {} } }),
   ].join("\n");
   assert.equal(plain(render({}, { ...noGit, transcriptTail: tail })), "");
+});
+
+test("agy_context: computes percent and amounts from current_usage and context_window_size", () => {
+  const real = {
+    product: "antigravity",
+    context_window: {
+      used_percentage: 112.5,
+      total_input_tokens: 576000,
+      context_window_size: 1048576,
+      current_usage: { input_tokens: 2394, cache_creation_input_tokens: 0, cache_read_input_tokens: 127170, output_tokens: 300 },
+    },
+  };
+  assert.equal(plain(render(real, noGit)), "Context █░░░░░░░░░ 12% 130k/1M");
+  const withCacheCreate = {
+    product: "antigravity",
+    context_window: {
+      used_percentage: 95,
+      total_input_tokens: 190000,
+      context_window_size: 200000,
+      current_usage: { input_tokens: 10000, cache_creation_input_tokens: 50000, cache_read_input_tokens: 40000, output_tokens: 200 },
+    },
+  };
+  assert.equal(plain(render(withCacheCreate, noGit)), "Context █████░░░░░ 50% 100k/200k");
+});
+
+test("agy_context: omits Context when current_usage is absent, null, or incomplete", () => {
+  const base = { used_percentage: 27, total_input_tokens: 136883, context_window_size: 1048576 };
+  const cases = [
+    base,
+    { ...base, current_usage: null },
+    { ...base, current_usage: { cache_creation_input_tokens: 0, cache_read_input_tokens: 1000 } },
+    { ...base, current_usage: { input_tokens: 1000, cache_read_input_tokens: 1000 } },
+    { ...base, current_usage: { input_tokens: 1000, cache_creation_input_tokens: 0 } },
+  ];
+  for (const context_window of cases) {
+    assert.equal(plain(render({ product: "antigravity", context_window }, noGit)), "", JSON.stringify(context_window));
+  }
+});
+
+test("agy_context: omits Context when context_window_size is missing or non-positive, or any input count is negative", () => {
+  const usage = { input_tokens: 1000, cache_creation_input_tokens: 0, cache_read_input_tokens: 100000, output_tokens: 50 };
+  const cases = [
+    { used_percentage: 27, total_input_tokens: 136883, current_usage: usage },
+    { used_percentage: 27, total_input_tokens: 136883, context_window_size: 0, current_usage: usage },
+    { used_percentage: 27, total_input_tokens: 136883, context_window_size: -100, current_usage: usage },
+    { used_percentage: 27, total_input_tokens: 136883, context_window_size: 1048576, current_usage: { ...usage, input_tokens: -1 } },
+    { used_percentage: 27, total_input_tokens: 136883, context_window_size: 1048576, current_usage: { ...usage, cache_creation_input_tokens: -1 } },
+    { used_percentage: 27, total_input_tokens: 136883, context_window_size: 1048576, current_usage: { ...usage, cache_read_input_tokens: -1 } },
+  ];
+  for (const context_window of cases) {
+    assert.equal(plain(render({ product: "antigravity", context_window }, noGit)), "", JSON.stringify(context_window));
+  }
+});
+
+test("agy_context: omits Context when all current_usage input tokens are zero", () => {
+  const context_window = {
+    used_percentage: 27,
+    total_input_tokens: 136883,
+    context_window_size: 1048576,
+    current_usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 50 },
+  };
+  assert.equal(plain(render({ product: "antigravity", context_window }, noGit)), "");
+});
+
+test("claude_context_unchanged: Claude Code still uses host used_percentage and total_input_tokens", () => {
+  const p = {
+    context_window: {
+      used_percentage: 48,
+      total_input_tokens: 96000,
+      context_window_size: 1000000,
+      current_usage: { input_tokens: 1000, cache_creation_input_tokens: 3000, cache_read_input_tokens: 92000, output_tokens: 500 },
+    },
+  };
+  const [contextLine] = plain(render(p, noGit)).split("\n");
+  assert.equal(contextLine, "Context █████░░░░░ 48% 96k/1M");
 });
