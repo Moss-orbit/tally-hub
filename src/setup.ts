@@ -107,7 +107,7 @@ export function settingsFileKey(f: string, platform: string, exists: (p: string)
   return settingsKey(full, platform);
 }
 
-/** spec setup_claude / setup_windows: one settings file however it is spelt (a link, a trailing slash, case on Windows). */
+/** spec setup_windows: the last step of settingsFileKey: Windows paths compare without case (links and spellings are settingsFileKey's). */
 export function settingsKey(file: string, platform: string): string {
   return platform === "win32" ? file.toLowerCase() : file;
 }

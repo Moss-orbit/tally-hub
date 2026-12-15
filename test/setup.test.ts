@@ -553,17 +553,16 @@ test("setup_claude: a base settings.json linked into a writable folder, inside a
   assert.equal(readFileSync(profile, "utf8"), '{"theme":"dark"}');
 });
 
-test("setup_claude: a relative CLAUDE_CONFIG_DIR, or one spelt in another letter case, that is ~/.claude is handled once", () => {
+test("setup_claude: a relative CLAUDE_CONFIG_DIR, or one spelt in another letter case, that is ~/.claude is handled once", (t) => {
   const env = sandbox();
   mkdirSync(join(env.HOME!, ".claude"));
   const relative = spawnSync(process.execPath, [BIN, "setup", "claude"], { env: { ...env, CLAUDE_CONFIG_DIR: ".claude" }, cwd: env.HOME, encoding: "utf8" });
   assert.equal(relative.status, 0, relative.stderr);
   assert.equal((relative.stdout.match(/settings\.json: /g) ?? []).length, 1);
-  if (existsSync(join(env.HOME!, ".CLAUDE"))) { // a case-insensitive volume, as macOS and Windows use by default
-    const upper = setup({ ...env, CLAUDE_CONFIG_DIR: join(env.HOME!, ".CLAUDE") }, ["claude", "--remove"]);
-    assert.equal(upper.status, 0, upper.stderr);
-    assert.equal((upper.stdout.match(/settings\.json: /g) ?? []).length, 1);
-  }
+  if (!existsSync(join(env.HOME!, ".CLAUDE"))) return t.skip("a case-sensitive volume: the other-case half does not apply");
+  const upper = setup({ ...env, CLAUDE_CONFIG_DIR: join(env.HOME!, ".CLAUDE") }, ["claude", "--remove"]);
+  assert.equal(upper.status, 0, upper.stderr);
+  assert.equal((upper.stdout.match(/settings\.json: /g) ?? []).length, 1);
 });
 
 test("setup_windows: on Windows a settings file is rewritten in place (no rename over a file others hold open)", () => {
@@ -618,30 +617,49 @@ test("setup_claude: away from Windows, setup replaces an existing settings file 
   assert.notEqual(statSync(file).ino, before);
 });
 
+// a fake volume's realpath throws on a missing path, as realpathSync.native does
+const realOf = (fs: Map<string, string>) => (p: string) => {
+  const r = fs.get(p);
+  if (r === undefined) throw Object.assign(new Error(`ENOENT: realpath '${p}'`), { code: "ENOENT" });
+  return r;
+};
+
 test("setup_claude: whether case is ignored is read from the volume, not the platform", () => {
   // a fake case-insensitive volume: /Home and /home are one folder
   const insensitive = new Map([["/home/u", "/home/u"], ["/Home/U", "/home/u"], ["/home/U", "/home/u"], ["/Home/u", "/home/u"]]);
-  assert.equal(volumeIgnoresCase("/home/u", (p) => insensitive.has(p), (p) => insensitive.get(p)!), true);
+  assert.equal(volumeIgnoresCase("/home/u", (p) => insensitive.has(p), realOf(insensitive)), true);
   // a fake case-sensitive volume: only /home/u exists
   const sensitive = new Map([["/home/u", "/home/u"]]);
-  assert.equal(volumeIgnoresCase("/home/u", (p) => sensitive.has(p), (p) => sensitive.get(p)!), false);
+  assert.equal(volumeIgnoresCase("/home/u", (p) => sensitive.has(p), realOf(sensitive)), false);
+  // an upper-case folder name is looked up in lower case
+  const upper = new Map([["/home/BOB", "/home/BOB"], ["/home/bob", "/home/BOB"]]);
+  assert.equal(volumeIgnoresCase("/home/BOB", (p) => upper.has(p), realOf(upper)), true);
   // a case-sensitive volume with both /home/u and /home/U: the other spelling is another folder
   const both = new Map([["/home/u", "/home/u"], ["/home/U", "/home/U"]]);
-  assert.equal(volumeIgnoresCase("/home/u", (p) => both.has(p), (p) => both.get(p)!), false);
+  assert.equal(volumeIgnoresCase("/home/u", (p) => both.has(p), realOf(both)), false);
   // a folder whose name has no letters cannot tell: treated as case-sensitive, so no two files are merged
   const digits = new Map([["/1/2", "/1/2"]]);
-  assert.equal(volumeIgnoresCase("/1/2", (p) => digits.has(p), (p) => digits.get(p)!), false);
+  assert.equal(volumeIgnoresCase("/1/2", (p) => digits.has(p), realOf(digits)), false);
 });
 
 test("setup_claude: on a case-sensitive volume, a not-yet-existing ~/.Claude and ~/.claude are two files", () => {
   // only /home/u exists, and /home/U does not: case-sensitive
   const fs = new Map([["/home/u", "/home/u"]]);
   const exists = (p: string) => fs.has(p);
-  const real = (p: string) => fs.get(p)!;
+  const real = realOf(fs);
   assert.notEqual(settingsFileKey("/home/u/.Claude/settings.json", "linux", exists, real), settingsFileKey("/home/u/.claude/settings.json", "linux", exists, real));
   // the same layout on a case-insensitive volume: one file
   const ci = new Map([["/home/u", "/home/u"], ["/home/U", "/home/u"]]);
   const ciExists = (p: string) => ci.has(p);
-  const ciReal = (p: string) => ci.get(p)!;
+  const ciReal = realOf(ci);
   assert.equal(settingsFileKey("/home/u/.Claude/settings.json", "darwin", ciExists, ciReal), settingsFileKey("/home/u/.claude/settings.json", "darwin", ciExists, ciReal));
+});
+
+test("setup_windows: the settings key folds case on Windows even under a folder name the probe cannot read", () => {
+  // the path module is the host's, so the paths are POSIX here; what is checked is that the platform reaches settingsKey
+  const fs = new Map([["/users/1234", "/users/1234"]]);
+  const exists = (p: string) => fs.has(p);
+  const k = (f: string, platform: string) => settingsFileKey(f, platform, exists, realOf(fs));
+  assert.equal(k("/users/1234/.CLAUDE/settings.json", "win32"), k("/users/1234/.claude/settings.json", "win32"));
+  assert.notEqual(k("/users/1234/.CLAUDE/settings.json", "linux"), k("/users/1234/.claude/settings.json", "linux"));
 });
