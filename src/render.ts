@@ -163,10 +163,23 @@ function fromAgy(p: Json, env: Env): Hud {
     // spec agy_tokens / agy_speed: the database's newest request when there is one, else the payload totals
     tokens: env.agyUsage ? agyRequestTokens(env.agyUsage) : agyTokens(p),
     tokPerSec: speed(env.agyUsage?.output, env.agyUsage?.genSec),
-    context: contextOf(p),
+    context: agyContext(p),
     fiveHour: agyWindow(p.quota?.[`${family}-5h`]),
     weekly: agyWindow(p.quota?.[`${family}-weekly`]),
   };
+}
+
+function agyContext(p: Json): Hud["context"] {
+  const u = p.context_window?.current_usage;
+  const fresh = num(u?.input_tokens);
+  const created = num(u?.cache_creation_input_tokens);
+  const read = num(u?.cache_read_input_tokens);
+  const size = num(p.context_window?.context_window_size);
+  if (fresh === undefined || created === undefined || read === undefined || size === undefined) return undefined;
+  if (fresh < 0 || created < 0 || read < 0 || size <= 0) return undefined;
+  const used = fresh + created + read;
+  if (used === 0) return undefined;
+  return { usedPct: (used / size) * 100, used, size };
 }
 
 function agyRequestTokens(u: AgyUsage): Hud["tokens"] {
