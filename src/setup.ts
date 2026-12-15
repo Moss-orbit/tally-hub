@@ -270,7 +270,10 @@ export function runSetup(args: string[], fail: Fail): void {
     let dir = resolve(dirname(f));
     while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
     // realpathSync.native returns the case on disk, so ~/.Claude on a case-insensitive volume is ~/.claude
-    const real = existsSync(f) ? realpathSync.native(f) : join(realpathSync.native(dir), resolve(f).slice(dir.length));
+    // the part that does not exist yet has no case on disk: compare it without case where volumes ignore case
+    const tail = resolve(f).slice(dir.length);
+    const ignoresCase = process.platform === "darwin" || process.platform === "win32";
+    const real = existsSync(f) ? realpathSync.native(f) : join(realpathSync.native(dir), ignoresCase ? tail.toLowerCase() : tail);
     return settingsKey(real, process.platform);
   };
   const files = dirs.map((d) => join(d, "settings.json")).filter((f, i, all) => i === 0 || key(f) !== key(all[0]));
