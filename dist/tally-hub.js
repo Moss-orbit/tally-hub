@@ -338,7 +338,7 @@ function decodeRow(data, idx) {
 // src/setup.ts
 import { accessSync, chmodSync, constants, copyFileSync, existsSync as existsSync2, mkdirSync, readFileSync, realpathSync, renameSync, statSync as statSync3, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, posix, resolve, win32 as win322 } from "node:path";
+import { basename as basename2, dirname, join, posix, resolve, win32 as win322 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // node_modules/smol-toml/dist/error.js
@@ -1147,6 +1147,13 @@ function writable(file, fail2) {
     }
   }
 }
+function volumeIgnoresCase(dir, exists, real) {
+  const name = basename2(dir);
+  const other = name === name.toLowerCase() ? name.toUpperCase() : name.toLowerCase();
+  if (other === name) return false;
+  const flipped = join(dirname(dir), other);
+  return exists(flipped) && real(flipped) === real(dir);
+}
 function settingsKey(file, platform) {
   return platform === "win32" ? file.toLowerCase() : file;
 }
@@ -1296,7 +1303,7 @@ function runSetup(args2, fail2) {
     let dir = resolve(dirname(f));
     while (!existsSync2(dir) && dirname(dir) !== dir) dir = dirname(dir);
     const tail = resolve(f).slice(dir.length);
-    const ignoresCase = process.platform === "darwin" || process.platform === "win32";
+    const ignoresCase = volumeIgnoresCase(dir, existsSync2, (p) => realpathSync.native(p));
     const real = existsSync2(f) ? realpathSync.native(f) : join(realpathSync.native(dir), ignoresCase ? tail.toLowerCase() : tail);
     return settingsKey(real, process.platform);
   };

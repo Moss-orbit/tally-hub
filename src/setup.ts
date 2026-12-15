@@ -1,6 +1,6 @@
 import { accessSync, chmodSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, posix, resolve, win32 } from "node:path";
+import { basename, dirname, join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 
@@ -79,6 +79,19 @@ function writable(file: string, fail: Fail): void {
       fail(`${file} cannot be written: ${dir} is read-only; nothing was written`);
     }
   }
+}
+
+/**
+ * spec setup_claude: whether the volume holding `dir` (an existing folder) ignores letter case, found by
+ * looking up `dir` with its last name in the other case. A name without letters cannot tell; it counts as
+ * case-sensitive, so two files are never merged (at worst one is handled twice).
+ */
+export function volumeIgnoresCase(dir: string, exists: (p: string) => boolean, real: (p: string) => string): boolean {
+  const name = basename(dir);
+  const other = name === name.toLowerCase() ? name.toUpperCase() : name.toLowerCase();
+  if (other === name) return false;
+  const flipped = join(dirname(dir), other);
+  return exists(flipped) && real(flipped) === real(dir);
 }
 
 /** spec setup_claude / setup_windows: one settings file however it is spelt (a link, a trailing slash, case on Windows). */
@@ -270,9 +283,9 @@ export function runSetup(args: string[], fail: Fail): void {
     let dir = resolve(dirname(f));
     while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
     // realpathSync.native returns the case on disk, so ~/.Claude on a case-insensitive volume is ~/.claude
-    // the part that does not exist yet has no case on disk: compare it without case where volumes ignore case
+    // the part that does not exist yet has no case on disk: compare it without case where the volume ignores case
     const tail = resolve(f).slice(dir.length);
-    const ignoresCase = process.platform === "darwin" || process.platform === "win32";
+    const ignoresCase = volumeIgnoresCase(dir, existsSync, (p) => realpathSync.native(p));
     const real = existsSync(f) ? realpathSync.native(f) : join(realpathSync.native(dir), ignoresCase ? tail.toLowerCase() : tail);
     return settingsKey(real, process.platform);
   };
@@ -284,7 +297,3 @@ export function runSetup(args: string[], fail: Fail): void {
 
 
 
-// stub: replaced in the next commit
-export function volumeIgnoresCase(_dir: string, _exists: (p: string) => boolean, _real: (p: string) => string): boolean {
-  return process.platform === "darwin" || process.platform === "win32";
-}
