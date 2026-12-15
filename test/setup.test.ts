@@ -5,7 +5,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { HOOK_STATE } from "../src/hookstate.ts";
-import { nodeOnPath, replaceFile, settingsKey, statusLineCommandFor, volumeIgnoresCase } from "../src/setup.ts";
+import { nodeOnPath, replaceFile, settingsFileKey, settingsKey, statusLineCommandFor, volumeIgnoresCase } from "../src/setup.ts";
 
 const BIN = join(import.meta.dirname, "..", "dist", "tally-hub.js");
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "tally-hub-setup-")));
@@ -625,7 +625,23 @@ test("setup_claude: whether case is ignored is read from the volume, not the pla
   // a fake case-sensitive volume: only /home/u exists
   const sensitive = new Map([["/home/u", "/home/u"]]);
   assert.equal(volumeIgnoresCase("/home/u", (p) => sensitive.has(p), (p) => sensitive.get(p)!), false);
+  // a case-sensitive volume with both /home/u and /home/U: the other spelling is another folder
+  const both = new Map([["/home/u", "/home/u"], ["/home/U", "/home/U"]]);
+  assert.equal(volumeIgnoresCase("/home/u", (p) => both.has(p), (p) => both.get(p)!), false);
   // a folder whose name has no letters cannot tell: treated as case-sensitive, so no two files are merged
   const digits = new Map([["/1/2", "/1/2"]]);
   assert.equal(volumeIgnoresCase("/1/2", (p) => digits.has(p), (p) => digits.get(p)!), false);
+});
+
+test("setup_claude: on a case-sensitive volume, a not-yet-existing ~/.Claude and ~/.claude are two files", () => {
+  // only /home/u exists, and /home/U does not: case-sensitive
+  const fs = new Map([["/home/u", "/home/u"]]);
+  const exists = (p: string) => fs.has(p);
+  const real = (p: string) => fs.get(p)!;
+  assert.notEqual(settingsFileKey("/home/u/.Claude/settings.json", "linux", exists, real), settingsFileKey("/home/u/.claude/settings.json", "linux", exists, real));
+  // the same layout on a case-insensitive volume: one file
+  const ci = new Map([["/home/u", "/home/u"], ["/home/U", "/home/u"]]);
+  const ciExists = (p: string) => ci.has(p);
+  const ciReal = (p: string) => ci.get(p)!;
+  assert.equal(settingsFileKey("/home/u/.Claude/settings.json", "darwin", ciExists, ciReal), settingsFileKey("/home/u/.claude/settings.json", "darwin", ciExists, ciReal));
 });

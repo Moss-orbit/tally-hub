@@ -297,3 +297,8 @@ export function runSetup(args: string[], fail: Fail): void {
 
 
 
+
+// stub: replaced in the next commit
+export function settingsFileKey(f: string, _platform: string, _exists: (p: string) => boolean, _real: (p: string) => string): string {
+  return f;
+}
