@@ -463,6 +463,26 @@ test("agy_context: computes percent and amounts from current_usage and context_w
     },
   };
   assert.equal(plain(render(withCacheCreate, noGit)), "Context █████░░░░░ 50% 100k/200k");
+  const fullCacheHit = {
+    product: "antigravity",
+    context_window: {
+      used_percentage: 10,
+      total_input_tokens: 100000,
+      context_window_size: 1048576,
+      current_usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 100000, output_tokens: 50 },
+    },
+  };
+  assert.equal(plain(render(fullCacheHit, noGit)), "Context █░░░░░░░░░ 10% 100k/1M");
+  const coldCache = {
+    product: "antigravity",
+    context_window: {
+      used_percentage: 50,
+      total_input_tokens: 100000,
+      context_window_size: 200000,
+      current_usage: { input_tokens: 50000, cache_creation_input_tokens: 50000, cache_read_input_tokens: 0, output_tokens: 50 },
+    },
+  };
+  assert.equal(plain(render(coldCache, noGit)), "Context █████░░░░░ 50% 100k/200k");
 });
 
 test("agy_context: omits Context when current_usage is absent, null, or incomplete", () => {
