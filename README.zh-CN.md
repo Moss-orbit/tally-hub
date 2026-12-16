@@ -39,7 +39,7 @@ Tokens 206k  in 205k (99% cached)  out 1.4k • 86 tok/s
 | 状态 | 由 `tally-hub hook` 写入（见下文）：`Working` / `Tool` / `Idle` | `agent_state`（`tool_use` → `Tool use`） |
 | 费用 | `cost.total_cost_usd` | —（payload 里没有） |
 | 时长 | `cost.total_duration_ms` | `~/.gemini/antigravity-cli/conversations/<conversation_id>.db` 创建至今的时间 |
-| Context | `total_input_tokens` 除以 `context_window_size`；total 为 0 或缺失、或没有窗口大小时用 `used_percentage` | `context_window.current_usage`（`input_tokens + cache_creation_input_tokens + cache_read_input_tokens`）除以 `context_window_size` |
+| Context | `total_input_tokens` 除以 `context_window_size`；任一缺失、为 0 或为负数时用 `used_percentage` | `context_window.current_usage`（`input_tokens + cache_creation_input_tokens + cache_read_input_tokens`）除以 `context_window_size` |
 | Usage（5h / 周） | `rate_limits.five_hour` / `seven_day` | `quota.gemini-5h` / `gemini-weekly`；模型名含 claude、gpt 或 oss 的读 `3p-*` |
 | Tokens | 最近一次请求的 `context_window.current_usage` | 会话数据库 `gen_metadata` 里最近一次有输出的请求；没有时用 `total_input_tokens` / `total_output_tokens` |
 | 速度 | 从 transcript 最后 256 KiB 估算 | 这次请求的输出 ÷ 它记录的生成耗时（不足 0.5 秒不显示） |
@@ -50,7 +50,7 @@ Tokens 206k  in 205k (99% cached)  out 1.4k • 86 tok/s
 - 颜色：第 1 行每段各一种颜色（模型粗体亮白、套餐品红、目录蓝、分支绿色，有未提交改动时黄色，状态 Working 黄、
   Tool 青、Idle 灰，时长灰）。第 2、3 行是青色，只有进度条的实心格按用量变色。段与段之间用灰色的 `•` 分隔。
 - Context 按模型的整个窗口计算，百分比与后面的 `已用/窗口` 一致。宿主自己的 `used_percentage` 按自动压缩窗口
-  计算（Claude Code 从 2.1.336 起），Claude Code 只在 total 为 0 或缺失、或没有窗口大小时才退回用它。agy 侧
+  计算（Claude Code 从 2.1.336 起），Claude Code 只在 total 或窗口大小缺失、为 0 或为负数时才退回用它。agy 侧
   用 `current_usage` 除以 `context_window_size`，因为 agy 的
   `used_percentage` 按自动压缩阈值计算且 `total_input_tokens` 会高于最近一次请求的实际输入，
   导致百分比与 `已用/窗口` 不一致甚至超过 100%。

@@ -39,7 +39,7 @@ Tokens 206k  in 205k (99% cached)  out 1.4k • 86 tok/s
 | State | written by the `tally-hub hook` hooks (see below): `Working` / `Tool` / `Idle` | `agent_state` (`tool_use` → `Tool use`) |
 | Cost | `cost.total_cost_usd` | — (not in the payload) |
 | Duration | `cost.total_duration_ms` | age of `~/.gemini/antigravity-cli/conversations/<conversation_id>.db` |
-| Context | `total_input_tokens` over `context_window_size`; without a non-zero total or a window size, `used_percentage` | `context_window.current_usage` (`input_tokens + cache_creation_input_tokens + cache_read_input_tokens`) over `context_window_size` |
+| Context | `total_input_tokens` over `context_window_size`; when either is missing, zero or negative, `used_percentage` | `context_window.current_usage` (`input_tokens + cache_creation_input_tokens + cache_read_input_tokens`) over `context_window_size` |
 | Usage, 5h and weekly | `rate_limits.five_hour` / `seven_day` | `quota.gemini-5h` / `gemini-weekly`; models named claude, gpt or oss read `3p-*` |
 | Tokens | `context_window.current_usage` of the latest request | the newest request with output in `gen_metadata` of the conversation database; without one, `total_input_tokens` / `total_output_tokens` |
 | Speed | estimated from the last 256 KiB of the transcript | output over the recorded generation time of that request (none under 0.5 s) |
@@ -54,7 +54,7 @@ Tokens 206k  in 205k (99% cached)  out 1.4k • 86 tok/s
 - Context is computed against the model's whole window, so the percentage matches the `used/window`
   figures after it. The hosts' own `used_percentage` is measured against the auto-compact window instead
   (Claude Code since 2.1.336); Claude Code falls back to it only when the total or the window size is
-  missing or zero. On agy, Context comes from `current_usage`, because agy's `used_percentage`
+  missing, zero or negative. On agy, Context comes from `current_usage`, because agy's `used_percentage`
   is measured against its auto-compaction ceiling while `total_input_tokens` can drift ahead of the
   latest request and push it past 100%.
 - Speed is the latest response's output tokens divided by the time from the request (the user or
