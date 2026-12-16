@@ -121,6 +121,13 @@ test("cc_context: no total or no window size falls back to the host percent", ()
   assert.equal(plain(render(noSize, noGit)), "Context █████░░░░░ 48%");
 });
 
+test("cc_context: zero or negative window size and negative total fall back to the host percent", () => {
+  const cw = (total: number, size: number) => ({ context_window: { used_percentage: 48, total_input_tokens: total, context_window_size: size } });
+  assert.equal(plain(render(cw(192000, 0), noGit)), "Context █████░░░░░ 48% 192k/0");
+  assert.equal(plain(render(cw(192000, -1000000), noGit)), "Context █████░░░░░ 48% 192k/-1000000");
+  assert.equal(plain(render(cw(-192000, 1000000), noGit)), "Context █████░░░░░ 48% -192000/1M");
+});
+
 test("cc_context: zero total falls back to the host percent", () => {
   const p = { context_window: { used_percentage: 3, total_input_tokens: 0, context_window_size: 200000 } };
   assert.equal(plain(render(p, noGit)), "Context ░░░░░░░░░░ 3% 0/200k");
