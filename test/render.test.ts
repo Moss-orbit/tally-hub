@@ -108,16 +108,27 @@ test("bar_color: green under 70, yellow 70-89, red from 90", () => {
 
 const noGit = { now: NOW, git: null, icons: false };
 
-test("context: percent from the host, amounts from total_input_tokens", () => {
+test("cc_context: percent and amounts from total_input_tokens over context_window_size", () => {
+  // used_percentage is measured against the auto-compact window, not context_window_size
   const p = { context_window: { used_percentage: 48, total_input_tokens: 192000, context_window_size: 1000000 } };
-  assert.equal(plain(render(p, noGit)), "Context █████░░░░░ 48% 192k/1M");
+  assert.equal(plain(render(p, noGit)), "Context ██░░░░░░░░ 19% 192k/1M");
+});
+
+test("cc_context: no total or no window size falls back to the host percent", () => {
   const noTotal = { context_window: { used_percentage: 48, context_window_size: 1000000 } };
   assert.equal(plain(render(noTotal, noGit)), "Context █████░░░░░ 48%");
+  const noSize = { context_window: { used_percentage: 48, total_input_tokens: 192000 } };
+  assert.equal(plain(render(noSize, noGit)), "Context █████░░░░░ 48%");
+});
+
+test("cc_context: zero total falls back to the host percent", () => {
+  const p = { context_window: { used_percentage: 3, total_input_tokens: 0, context_window_size: 200000 } };
+  assert.equal(plain(render(p, noGit)), "Context ░░░░░░░░░░ 3% 0/200k");
 });
 
 test("context: token amounts round up to the next unit", () => {
   const p = { context_window: { used_percentage: 1, total_input_tokens: 600, context_window_size: 999600 } };
-  assert.equal(plain(render(p, noGit)), "Context ░░░░░░░░░░ 1% 600/1M");
+  assert.equal(plain(render(p, noGit)), "Context ░░░░░░░░░░ 0% 600/1M");
 });
 
 test("agy_bucket: Orchestrator reads gemini, claude/gpt/oss names read 3p, case-insensitive", () => {
