@@ -54,9 +54,13 @@ const validDate = (d: Date): Date | undefined => (Number.isNaN(d.getTime()) ? un
 export const workspaceDir = (p: Json): string | undefined => str(p?.workspace?.current_dir) ?? str(p?.cwd);
 
 function contextOf(p: Json): Hud["context"] {
+  const used = num(p.context_window?.total_input_tokens);
+  const size = num(p.context_window?.context_window_size);
+  // used_percentage is measured against the auto-compact window, so it disagrees with used/size.
+  if (used !== undefined && size !== undefined && used > 0 && size > 0) return { usedPct: (used / size) * 100, used, size };
   const usedPct = num(p.context_window?.used_percentage);
   if (usedPct === undefined) return undefined;
-  return { usedPct, used: num(p.context_window?.total_input_tokens), size: num(p.context_window?.context_window_size) };
+  return { usedPct, used, size };
 }
 
 const ORG_PLAN: Record<string, string> = {

@@ -62,9 +62,12 @@ var str = (v) => typeof v === "string" && v !== "" ? v : void 0;
 var validDate = (d) => Number.isNaN(d.getTime()) ? void 0 : d;
 var workspaceDir = (p) => str(p?.workspace?.current_dir) ?? str(p?.cwd);
 function contextOf(p) {
+  const used = num(p.context_window?.total_input_tokens);
+  const size = num(p.context_window?.context_window_size);
+  if (used !== void 0 && size !== void 0 && used > 0 && size > 0) return { usedPct: used / size * 100, used, size };
   const usedPct = num(p.context_window?.used_percentage);
   if (usedPct === void 0) return void 0;
-  return { usedPct, used: num(p.context_window?.total_input_tokens), size: num(p.context_window?.context_window_size) };
+  return { usedPct, used, size };
 }
 var ORG_PLAN = {
   claude_pro: "Pro",

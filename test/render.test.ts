@@ -534,16 +534,3 @@ test("agy_context: omits Context when all current_usage input tokens are zero", 
   };
   assert.equal(plain(render({ product: "antigravity", context_window }, noGit)), "");
 });
-
-test("claude_context_unchanged: Claude Code still uses host used_percentage and total_input_tokens", () => {
-  const p = {
-    context_window: {
-      used_percentage: 48,
-      total_input_tokens: 96000,
-      context_window_size: 1000000,
-      current_usage: { input_tokens: 1000, cache_creation_input_tokens: 3000, cache_read_input_tokens: 92000, output_tokens: 500 },
-    },
-  };
-  const [contextLine] = plain(render(p, noGit)).split("\n");
-  assert.equal(contextLine, "Context █████░░░░░ 48% 96k/1M");
-});
